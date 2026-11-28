@@ -11,7 +11,7 @@ use tron_core::{
     AnalysisSettings, Changes, ERC_RULES, FieldEdit, Junction, Label, LabelKind, LabelShape,
     Mirror, Nm, NoConnect, PlacedSymbol, Placement, Point, Project, Ratsnest, RuleSeverities,
     RuleSeverity, Session, Severity, SymbolPreview, TITLE_BLOCK_COMMENTS, TitleBlock, Violation,
-    Wire, Xy, plan_board_update as plan_update, required_footprints,
+    Wire, Xy, ZoneSettings, plan_board_update as plan_update, required_footprints,
 };
 use ts_rs::TS;
 use uuid::Uuid;
@@ -24,8 +24,8 @@ use crate::board::{
 use crate::error::{AppError, AppErrorKind};
 use crate::library::{LibraryState, read_index};
 use crate::routing::{
-    BoardDesignRules, BoardTrack, BoardVia, BoardZone, TrackRoute, board_tracks, board_vias,
-    board_zones,
+    BoardDesignRules, BoardTrack, BoardVia, BoardZone, DrcViolation, TrackRoute, ZoneProperties,
+    board_tracks, board_vias, board_zones, drc_violations,
 };
 use crate::settings::{self, Settings};
 use crate::shell;
@@ -1164,7 +1164,7 @@ pub fn route_track(
     Ok(())
 }
 
-/// Removes the tracks and vias in `uuids` as one undo step.
+/// Removes the tracks, vias, and zones in `uuids` as one undo step.
 #[tauri::command]
 pub fn delete_routes(
     app: AppHandle,
@@ -1177,6 +1177,72 @@ pub fn delete_routes(
         inner.publish(&app, changes)?;
     }
     Ok(())
+}
+
+/// Adds an unfilled zone with `zone`'s settings inside `outline` as one undo step.
+#[tauri::command]
+pub fn add_zone(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    zone: ZoneProperties,
+    outline: Vec<Xy>,
+) -> Result<(), AppError> {
+    let settings = ZoneSettings::from(zone);
+    let outline: Vec<Point> = outline.into_iter().map(to_point).collect();
+    let mut inner = state.lock();
+    let session = inner.session_mut()?;
+    let changes = session.add_zone(&settings, &outline, &mut Uuid::new_v4)?;
+    if changes.any() {
+        inner.publish(&app, changes)?;
+    }
+    Ok(())
+}
+
+/// Gives the zone `uuid` new settings as one undo step, dropping its fill.
+#[tauri::command]
+pub fn edit_zone(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    uuid: Uuid,
+    zone: ZoneProperties,
+) -> Result<(), AppError> {
+    let settings = ZoneSettings::from(zone);
+    let mut inner = state.lock();
+    let changes = inner.session_mut()?.edit_zone(uuid, &settings)?;
+    if changes.any() {
+        inner.publish(&app, changes)?;
+    }
+    Ok(())
+}
+
+/// Fills every copper zone as one undo step.
+#[tauri::command]
+pub fn fill_zones(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    let mut inner = state.lock();
+    let changes = inner.session_mut()?.fill_zones();
+    if changes.any() {
+        inner.publish(&app, changes)?;
+    }
+    Ok(())
+}
+
+/// Removes the fill of every zone as one undo step.
+#[tauri::command]
+pub fn unfill_zones(app: AppHandle, state: State<'_, AppState>) -> Result<(), AppError> {
+    let mut inner = state.lock();
+    let changes = inner.session_mut()?.unfill_zones();
+    if changes.any() {
+        inner.publish(&app, changes)?;
+    }
+    Ok(())
+}
+
+/// Runs the design rules check and returns the violations, sorted by rule.
+#[tauri::command]
+pub fn run_drc(state: State<'_, AppState>) -> Result<Vec<DrcViolation>, AppError> {
+    let mut inner = state.lock();
+    let violations = inner.session_mut()?.drc();
+    Ok(drc_violations(violations))
 }
 
 /// Places a library symbol on the schematic as one undo step. The definition comes from

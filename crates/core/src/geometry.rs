@@ -231,6 +231,94 @@ fn polygon_distance(first: &[Point], second: &[Point]) -> f64 {
     best
 }
 
+/// The closest pair of points of two cores, one on each, rounded to whole nanometers. When
+/// the cores overlap, both are a point they share. DRC places its markers between them.
+pub fn nearest_points(a: &Core, b: &Core) -> (Point, Point) {
+    if let Some(inside) = contained_point(a, b).or_else(|| contained_point(b, a)) {
+        return (inside, inside);
+    }
+    let mut best = (f64::INFINITY, Point::ORIGIN, Point::ORIGIN);
+    for (p, q) in core_edges(a) {
+        for (r, s) in core_edges(b) {
+            if segments_intersect(p, q, r, s) {
+                let at = crossing(p, q, r, s);
+                return (at, at);
+            }
+            let candidates = [
+                (p, closest_on_segment(p, r, s)),
+                (q, closest_on_segment(q, r, s)),
+                (closest_on_segment(r, p, q), r),
+                (closest_on_segment(s, p, q), s),
+            ];
+            for (from, to) in candidates {
+                let gap = point_segment_distance(from, to, to);
+                if gap < best.0 {
+                    best = (gap, from, to);
+                }
+            }
+        }
+    }
+    (best.1, best.2)
+}
+
+/// A point of `inner` that lies inside the polygon `outer`, when `outer` is a polygon.
+fn contained_point(outer: &Core, inner: &Core) -> Option<Point> {
+    let Core::Polygon(polygon) = outer else {
+        return None;
+    };
+    let first = match inner {
+        Core::Point(point) | Core::Segment(point, _) => *point,
+        Core::Polygon(points) => *points.first()?,
+    };
+    point_in_polygon(first, polygon).then_some(first)
+}
+
+/// The segments a core is made of: a point is a segment of no length.
+fn core_edges(core: &Core) -> Vec<(Point, Point)> {
+    match core {
+        Core::Point(point) => vec![(*point, *point)],
+        Core::Segment(a, b) => vec![(*a, *b)],
+        Core::Polygon(points) => edges(points),
+    }
+}
+
+/// The point of segment `ab` closest to `p`, rounded.
+fn closest_on_segment(p: Point, a: Point, b: Point) -> Point {
+    let dx = (b.x.0 - a.x.0) as f64;
+    let dy = (b.y.0 - a.y.0) as f64;
+    let length = dx * dx + dy * dy;
+    if length == 0.0 {
+        return a;
+    }
+    let px = (p.x.0 - a.x.0) as f64;
+    let py = (p.y.0 - a.y.0) as f64;
+    let t = ((px * dx + py * dy) / length).clamp(0.0, 1.0);
+    let x = a.x.0 + (t * dx).round() as i64;
+    let y = a.y.0 + (t * dy).round() as i64;
+    Point::new(Nm(x), Nm(y))
+}
+
+/// A point where segments `ab` and `cd`, known to meet, share, rounded.
+fn crossing(a: Point, b: Point, c: Point, d: Point) -> Point {
+    let (ax, ay) = (a.x.0 as f64, a.y.0 as f64);
+    let (rx, ry) = ((b.x.0 - a.x.0) as f64, (b.y.0 - a.y.0) as f64);
+    let (sx, sy) = ((d.x.0 - c.x.0) as f64, (d.y.0 - c.y.0) as f64);
+    let denominator = rx * sy - ry * sx;
+    if denominator == 0.0 {
+        // Collinear overlap or a point segment: an endpoint lying on the other segment.
+        for (p, from, to) in [(c, a, b), (d, a, b), (a, c, d), (b, c, d)] {
+            if point_segment_distance(p, from, to) == 0.0 {
+                return p;
+            }
+        }
+        return a;
+    }
+    let t = (((c.x.0 - a.x.0) as f64) * sy - ((c.y.0 - a.y.0) as f64) * sx) / denominator;
+    let x = (ax + t * rx).round() as i64;
+    let y = (ay + t * ry).round() as i64;
+    Point::new(Nm(x), Nm(y))
+}
+
 /// `point` turned by `decidegrees` about the origin with KiCad's rotation convention,
 /// rounded to the nearest nanometer. Quarter turns are exact.
 pub fn rotate(point: Point, decidegrees: i32) -> Point {

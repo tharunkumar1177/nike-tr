@@ -6,7 +6,7 @@ The user turns a schematic into a physical board. They pull footprints and nets 
 
 ## Current verified status
 
-**Status:** In progress
+**Status:** Implemented
 
 7a is done: the index stores footprint sources ([PR #29](https://github.com/tharunkumar1177/tron/pull/29)), and release `library-kicad-10.0.7-r3` is pinned ([PR #30](https://github.com/tharunkumar1177/tron/pull/30)). 7b merged in [PR #31](https://github.com/tharunkumar1177/tron/pull/31). `crates/core/src/board.rs` types the `(layers)` table, `setup.stackup`, and the `Edge.Cuts` outline, and `crates/core/src/footprint.rs` types footprints and pads. Opening an older board upgrades it in memory: it gets the KiCad 10 header and layer ordinals, and numbered nets become named nets. New projects get KiCad's 2-layer table and stackup, and saving refuses coordinates outside KiCad's 32-bit nanometer range.
 
@@ -17,6 +17,8 @@ The user turns a schematic into a physical board. They pull footprints and nets 
 7e is green in CI, including the Windows installer, on branch `slice-7e-outline-stackup`, and closes slice 7. Tools > Board Outline... edits the `Edge.Cuts` outline as a rectangle (width and height from its corner) or as a typed polygon of 3 to 1024 corners; a new corner goes halfway along the closing edge. The dialog opens an existing rectangle, polygon, or closed loop of lines as it is, and warns that arcs, circles, or separate parts are replaced by their bounding rectangle. An empty board starts from its footprints' box plus 10 mm, or a 100 mm square. `crates/core/src/outline.rs` checks the polygon exactly in integers (at least three distinct corners, KiCad's coordinate range, a nonzero area, no crossing or touching edges) and writes one `gr_poly` with a 0.05 mm stroke. `Session::edit_board_outline` replaces every `Edge.Cuts` graphic in one "Edit Board Outline" undo step, and applying the same single polygon is a no-op. Tools > Layer Stackup... picks 2, 4, 6, or 8 copper layers and previews the resulting stackup. `Session::edit_stackup` rewrites `(layers)`, `setup.stackup`, and `general.thickness` in place as one "Edit Stackup" step. It keeps the user names and types of copper layers that remain, every non-copper layer, the copper finish, and the other `setup` keys. It refuses to drop an inner layer that a footprint, track, via, zone, or graphic still uses, naming that layer. A board without those header nodes gets them in KiCad's header order.
 
 8a and 8b merged in [PR #35](https://github.com/tharunkumar1177/nike-tr/pull/35) after a green CI run, including the Windows installer. Core types tracks, vias, and zones, measures copper exactly in integers, indexes it in an `rstar` R-Tree, and groups touching same-net copper into clusters, so a routed connection removes its ratsnest line. Design rules are read from and written to the `.kicad_pro`. `route_track` adds a route's tracks and vias as one undo step and refuses empty, disjoint, zero-length, off-angle, out-of-range, and unknown-layer or unknown-net routes, and layer changes without a via; `delete_routes` removes tracks and vias; `edit_design_rules` saves the rules. The board view draws copper from `B.Cu` up to `F.Cu`, with zones, vias, and the route preview. A Layers panel picks the active layer and hides others, and Tools > Design Rules... edits the constraints and routing defaults. The route tool (X) lays 45 and 90 degree legs from a pad, track end, or via, with `/` for the bend posture, V or PgUp/PgDn for a via that switches layer, Enter or a double-click to finish, Backspace to undo a corner, and Escape to cancel. A refused route stays open with the reason in the status bar. Outside the route tool, tracks and vias can be selected and deleted.
+
+8c and 8d are green in CI, including the Windows installer, on branch `slice-8c-zones-drc`, and close slice 8. `crates/core/src/zone_fill.rs` fills each zone with `i_overlay`'s 64-bit integer booleans. It keeps the outline inside the board and cuts away other nets' copper, the board edge, keepout areas, and higher-priority zones by their clearances. Same-net pads join through thermal reliefs, solid copper, or not at all. Necks below the minimum width are opened, and islands that touch none of the zone's net are removed. Each area with holes is cut into hole-free `filled_polygon` pieces. `crates/core/src/drc.rs` reports shorts, clearance, edge clearance and copper off the board, copper in keepout areas, track width, via diameter, via and plated pad holes, annular rings, and every unrouted ratsnest line, each with its measured and required sizes. In the board view, the zone tool (Z) places corners on the grid and closes on the first corner, Enter, or a double-click. The Zone Properties dialog then asks for the layer, net, name, priority, keepout, pad connection, and sizes. A zone can be selected, edited (E or a double-click), and deleted. B, the toolbar, and Tools > Fill All Zones fill every zone, and Tools > Unfill All Zones clears them. Tools > Design Rules Checker opens a panel like the ERC panel: violations grouped by severity, markers on the board, and a click or Enter that centers the board on a violation. Once DRC has run, an open panel runs it again after each edit.
 
 ## Architecture dependencies
 
@@ -43,7 +45,7 @@ An interactive route is previewed in the UI and committed as one `route_track` c
 
 ### IPC contract
 
-DRC runs incrementally on changed items during editing, and fully on demand. Violations are sent to the UI as a list of items with their locations.
+DRC runs on demand from the Design Rules Checker panel. Once it has run, an open panel checks the whole board again after each edit, so its list never stays out of date for long. Violations reach the UI as a list with their locations, and the board view marks them like ERC markers. Zone fills change only through Fill All Zones and Unfill All Zones, as in KiCad, so DRC checks the fills the board has.
 
 ### File format
 
@@ -113,6 +115,10 @@ Walkaround routing (a detour computed by a `preview_route` command) is left out 
 - `crates/core/tests/routing.rs` — Implemented (8b): a straight route with undo, redo, and save; a two-layer route with two vias that clears the ratsnest, then a deleted via that brings one line back; every refusal case; and design rules saved to `.kicad_pro` and undone
 - `src-tauri/src/routing.rs`, `src-tauri/src/ipc.rs`, `src-tauri/src/shell.rs` — Implemented (8a and 8b): the copper and rules IPC types, the three commands, and the Design Rules menu item, with a serialization test
 - `ui/src/routing.ts`, `ui/src/boardDraw.ts`, `ui/src/components/BoardCanvas.tsx`, `LayersPanel.tsx`, `DesignRulesDialog.tsx` — Implemented (8a and 8b): route legs, steps, vias, snapping, and picking, unit tested in `ui/src/routing.test.ts`; routing with a via and a refused route, selecting and deleting tracks and vias, the Layers panel, and the Design Rules dialog are tested in `ui/src/App.test.tsx`
+- `crates/core/src/zone_fill.rs`, `drc.rs`, `route.rs`, `session.rs` — Implemented (8c and 8d): zone fill, the design rules checker, zone settings and their checks, and `add_zone`, `edit_zone`, `fill_zones`, and `unfill_zones`, with unit tests for the fill and DRC helpers
+- `crates/core/tests/zones_drc.rs` — Implemented (8c and 8d): a thermal pour on a divider board that DRC passes, saved and reopened, unfilled, and undone; zone priority, edit, and delete; every refused zone setting; a keepout the fill avoids and DRC reports; and one board breaking each DRC rule, with its exact messages
+- `src-tauri/src/routing.rs`, `src-tauri/src/ipc.rs`, `src-tauri/src/shell.rs` — Implemented (8c and 8d): zone settings and DRC violation IPC types with stable ids, the five commands, and the Design Rules Checker, Fill All Zones, and Unfill All Zones menu items, with serialization tests
+- `ui/src/zone.ts`, `ui/src/components/ZoneDialog.tsx`, `RulesPanel.tsx`, `BoardCanvas.tsx`, `EditorShell.tsx` — Implemented (8c and 8d): zone picking, closing, nets, and dialog field reading, unit tested in `ui/src/zone.test.ts`; drawing and adding a zone, editing, filling, unfilling, and deleting one, and running DRC with a marker, a jump, and the re-check after an edit are tested in `ui/src/App.test.tsx`
 - Board canvas drawing in the installed app — Not verified: jsdom has no canvas, so the drawing needs a manual check in the installer
 
 ## Acceptance or verification criteria
@@ -120,8 +126,8 @@ Walkaround routing (a detour computed by a `preview_route` command) is left out 
 - [x] Updating the board from the schematic adds, removes, and renames footprints and nets through a reviewable diff.
 - [x] The ratsnest shows the minimum spanning tree for each net and updates live while parts move.
 - [x] The user can route tracks at 45 and 90 degrees with layer switching through vias.
-- [ ] Zones fill with clearance and thermal reliefs, and isolated islands are removed.
-- [ ] DRC detects clearance, width, annular ring, unrouted net, and board edge violations, verified by golden test boards.
+- [x] Zones fill with clearance and thermal reliefs, and isolated islands are removed.
+- [x] DRC detects clearance, width, annular ring, unrouted net, and board edge violations, verified by golden test boards.
 
 ## Remaining gaps and unknowns
 
@@ -129,3 +135,6 @@ Walkaround routing (a detour computed by a `preview_route` command) is left out 
 - Push-and-shove and walkaround routing are both out of scope for slice 8. The route tool goes where the user clicks.
 - Vias are always through vias. Blind and buried vias, arcs in routes, and net classes other than `Default` are not edited.
 - Viewport-scoped board reads are still not needed: the whole board travels in the snapshot.
+- DRC re-checks the whole board after each edit, not only the changed items. That is fast enough for the boards Tron edits today; an incremental check is needed only if large boards make it slow.
+- Zones Tron adds and edits are on one copper layer. Multi-layer zones from KiCad are read, filled, and checked, but editing one puts it on the single layer the dialog shows, its first layer unless the user picks another.
+- The golden boards for zone fill and DRC are built in the tests, not saved by KiCad 10. Comparing fills with KiCad's own needs the KiCad-written golden board above.

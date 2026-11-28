@@ -15,7 +15,7 @@ use crate::kicad::mm_text;
 use crate::kicad_value::{child_text, flag, length, number, point, points, text_arg};
 use crate::sexpr::SExpr;
 use crate::units::{Nm, Point};
-use crate::wiring::{node_uuid, uuid_node};
+use crate::wiring::{node_uuid, uuid_node, xy_node};
 
 /// KiCad's zone clearance for a new zone.
 pub const DEFAULT_ZONE_CLEARANCE: Nm = Nm(500_000);
@@ -215,6 +215,265 @@ impl Zone {
             fills,
         })
     }
+
+    /// The zone's settings as the user edits them, on its first layer.
+    pub fn settings(&self) -> ZoneSettings {
+        ZoneSettings {
+            net: self.net.clone(),
+            name: self.name.clone(),
+            layer: self.layers.first().cloned().unwrap_or_default(),
+            priority: self.priority,
+            connection: self.connection,
+            clearance: self.clearance,
+            min_thickness: self.min_thickness,
+            thermal_gap: self.thermal_gap,
+            thermal_spoke: self.thermal_spoke,
+            keepout: self.keepout,
+        }
+    }
+}
+
+/// The highest zone priority Tron writes.
+pub const MAX_ZONE_PRIORITY: u32 = 1000;
+/// The longest zone name.
+pub const MAX_ZONE_NAME_CHARS: usize = 256;
+
+/// The settings of a zone the user draws or edits, on one copper layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ZoneSettings {
+    /// The net a copper zone pours. Rule areas have none.
+    pub net: Option<String>,
+    pub name: Option<String>,
+    pub layer: String,
+    pub priority: u32,
+    pub connection: PadConnection,
+    pub clearance: Nm,
+    pub min_thickness: Nm,
+    pub thermal_gap: Nm,
+    pub thermal_spoke: Nm,
+    /// A rule area that keeps tracks, vias, pads, and copper pours out.
+    pub keepout: bool,
+}
+
+impl ZoneSettings {
+    /// Checks the settings against `board`. Fails with a message for the user when the
+    /// layer or net isn't on the board, the name is too long or spans lines, the priority
+    /// is above [`MAX_ZONE_PRIORITY`], or a length is out of range.
+    pub fn check(&self, board: &Board) -> Result<(), String> {
+        if !board.copper_layer_names().contains(&self.layer) {
+            return Err(format!("The board has no {} layer.", self.layer));
+        }
+        if let Some(net) = self.net.as_ref().filter(|_| !self.keepout)
+            && !board_nets(board).contains(net)
+        {
+            return Err(format!("The board has no net named {net}."));
+        }
+        if let Some(name) = &self.name
+            && (name.chars().count() > MAX_ZONE_NAME_CHARS || name.contains(['\n', '\r']))
+        {
+            return Err(format!(
+                "Zone names must be a single line of at most {MAX_ZONE_NAME_CHARS} characters."
+            ));
+        }
+        if self.priority > MAX_ZONE_PRIORITY {
+            return Err(format!("Zone priority can be at most {MAX_ZONE_PRIORITY}."));
+        }
+        if self.clearance.0 < 0 || self.clearance > MAX_RULE {
+            return Err("The zone clearance must be between 0 and 25 mm.".to_owned());
+        }
+        let lengths = [
+            ("minimum width", self.min_thickness),
+            ("thermal relief gap", self.thermal_gap),
+            ("thermal spoke width", self.thermal_spoke),
+        ];
+        for (what, value) in lengths {
+            if value.0 <= 0 || value > MAX_RULE {
+                return Err(format!(
+                    "The zone's {what} must be greater than 0 mm and at most 25 mm."
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The `(zone ...)` node KiCad 10 writes for a new, unfilled zone.
+pub fn zone_node(settings: &ZoneSettings, outline: &[Point], uuid: Uuid) -> SExpr {
+    let pts = SExpr::node("pts", outline.iter().copied().map(xy_node).collect());
+    let thickness = SExpr::node("filled_areas_thickness", vec![SExpr::atom("no")]);
+    let mut items = zone_head(settings, uuid, default_hatch());
+    items.push(thickness);
+    items.extend(keepout_node(settings));
+    items.push(fill_node(settings, Vec::new()));
+    items.push(SExpr::node("polygon", vec![pts]));
+    SExpr::node("zone", items)
+}
+
+/// The zone `node` with `settings` in place of its own and its fill dropped. The outline,
+/// hatching, and every setting Tron doesn't edit stay as they were. `None` when the node
+/// has no UUID or outline.
+pub fn edited_zone_node(node: &SExpr, settings: &ZoneSettings) -> Option<SExpr> {
+    let uuid = node_uuid(node)?;
+    let polygon = node.child("polygon")?.clone();
+    let hatch = node.child("hatch").cloned().unwrap_or_else(default_hatch);
+    let mut items = zone_head(settings, uuid, hatch);
+    for item in node.args() {
+        let edited = item
+            .head()
+            .is_some_and(|head| EDITED_ZONE_NODES.contains(&head));
+        if !edited {
+            items.push(item.clone());
+        }
+    }
+    items.extend(keepout_node(settings));
+    items.push(fill_node(settings, fill_extras(node)));
+    items.push(polygon);
+    Some(SExpr::node("zone", items))
+}
+
+/// KiCad's hatching for a new zone: `(hatch edge 0.5)`.
+fn default_hatch() -> SExpr {
+    SExpr::node("hatch", vec![SExpr::atom("edge"), SExpr::atom("0.5")])
+}
+
+/// The children of a zone's `(fill ...)` other than the fill flag and the thermal relief
+/// sizes, such as smoothing and island removal.
+fn fill_extras(zone: &SExpr) -> Vec<SExpr> {
+    let Some(fill) = zone.child("fill") else {
+        return Vec::new();
+    };
+    let mut extras = Vec::new();
+    for item in fill.args() {
+        let sized = matches!(item.head(), Some("thermal_gap" | "thermal_bridge_width"));
+        if item.head().is_some() && !sized {
+            extras.push(item.clone());
+        }
+    }
+    extras
+}
+
+/// The children of a zone that [`edited_zone_node`] writes itself.
+const EDITED_ZONE_NODES: [&str; 16] = [
+    "net",
+    "net_name",
+    "layer",
+    "layers",
+    "uuid",
+    "tstamp",
+    "name",
+    "hatch",
+    "priority",
+    "connect_pads",
+    "min_thickness",
+    "keepout",
+    "fill",
+    "polygon",
+    "filled_polygon",
+    "fill_segments",
+];
+
+/// The zone `node` with `fills` as its filled polygons, marked filled when there are any.
+pub fn filled_zone_node(node: &SExpr, fills: &[ZoneFill]) -> SExpr {
+    let filled = !fills.is_empty();
+    let mut items: Vec<SExpr> = Vec::with_capacity(node.args().len() + fills.len());
+    let mut has_fill = false;
+    for item in node.args() {
+        match item.head() {
+            Some("filled_polygon" | "fill_segments") => {}
+            Some("fill") => {
+                has_fill = true;
+                let rest = item.args().iter().filter(|arg| arg.head().is_some());
+                let mut args: Vec<SExpr> = Vec::new();
+                if filled {
+                    args.push(SExpr::atom("yes"));
+                }
+                args.extend(rest.cloned());
+                items.push(SExpr::node("fill", args));
+            }
+            _ => items.push(item.clone()),
+        }
+    }
+    let polygon = items.iter().position(|item| item.head() == Some("polygon"));
+    if !has_fill && filled {
+        let at = polygon.unwrap_or(items.len());
+        items.insert(at, SExpr::node("fill", vec![SExpr::atom("yes")]));
+    }
+    let after = items
+        .iter()
+        .position(|item| item.head() == Some("polygon"))
+        .map_or(items.len(), |index| index + 1);
+    let tail = items.split_off(after);
+    items.extend(fills.iter().map(filled_polygon_node));
+    items.extend(tail);
+    SExpr::node("zone", items)
+}
+
+/// `(filled_polygon (layer "F.Cu") (pts ...))` for one piece of a zone's fill.
+fn filled_polygon_node(fill: &ZoneFill) -> SExpr {
+    let pts = SExpr::node("pts", fill.points.iter().copied().map(xy_node).collect());
+    let layer = string_node("layer", &fill.layer);
+    SExpr::node("filled_polygon", vec![layer, pts])
+}
+
+/// The leading children of a zone node: net, layer, UUID, name, hatching, priority, pad
+/// connection, and minimum width, in KiCad's order.
+fn zone_head(settings: &ZoneSettings, uuid: Uuid, hatch: SExpr) -> Vec<SExpr> {
+    let mut items = Vec::new();
+    if let Some(net) = settings.net.as_ref().filter(|_| !settings.keepout) {
+        items.push(string_node("net", net));
+    }
+    items.push(string_node("layer", &settings.layer));
+    items.push(uuid_node(uuid));
+    if let Some(name) = settings.name.as_ref().filter(|name| !name.is_empty()) {
+        items.push(string_node("name", name));
+    }
+    items.push(hatch);
+    if settings.priority > 0 {
+        let priority = SExpr::atom(settings.priority.to_string());
+        items.push(SExpr::node("priority", vec![priority]));
+    }
+    let mut connect = Vec::new();
+    match settings.connection {
+        PadConnection::Thermal => {}
+        PadConnection::Solid => connect.push(SExpr::atom("yes")),
+        PadConnection::None => connect.push(SExpr::atom("no")),
+        PadConnection::ThermalThroughHoleOnly => connect.push(SExpr::atom("thru_hole_only")),
+    }
+    connect.push(length_node("clearance", settings.clearance));
+    items.push(SExpr::node("connect_pads", connect));
+    items.push(length_node("min_thickness", settings.min_thickness));
+    items
+}
+
+/// The `(keepout ...)` of a rule area, which keeps out everything but footprints.
+fn keepout_node(settings: &ZoneSettings) -> Option<SExpr> {
+    if !settings.keepout {
+        return None;
+    }
+    let rule = |head: &str, allowed: bool| {
+        let value = if allowed { "allowed" } else { "not_allowed" };
+        SExpr::node(head, vec![SExpr::atom(value)])
+    };
+    Some(SExpr::node(
+        "keepout",
+        vec![
+            rule("tracks", false),
+            rule("vias", false),
+            rule("pads", false),
+            rule("copperpour", false),
+            rule("footprints", true),
+        ],
+    ))
+}
+
+/// The `(fill ...)` of an unfilled zone: the thermal relief sizes, then `extras` from the
+/// file.
+fn fill_node(settings: &ZoneSettings, extras: Vec<SExpr>) -> SExpr {
+    let mut items = Vec::with_capacity(extras.len() + 2);
+    items.push(length_node("thermal_gap", settings.thermal_gap));
+    items.push(length_node("thermal_bridge_width", settings.thermal_spoke));
+    items.extend(extras);
+    SExpr::node("fill", items)
 }
 
 /// Reads one `(filled_polygon (layer "F.Cu") (pts ...))`.
@@ -251,6 +510,15 @@ impl Board {
         let index = before.unwrap_or(items.len());
         let after_footprints = self.footprint_insert_index() - 1;
         index.max(after_footprints.min(items.len())) + 1
+    }
+
+    /// The child index a new zone goes at: after every other item, before groups.
+    pub(crate) fn zone_insert_index(&self) -> usize {
+        let items = self.items();
+        let before = items
+            .iter()
+            .position(|item| matches!(item.head(), Some("group" | "generated")));
+        before.unwrap_or(items.len()) + 1
     }
 }
 

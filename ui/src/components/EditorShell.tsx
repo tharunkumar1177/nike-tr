@@ -1,4 +1,11 @@
+/**
+ * The editor: the toolbar, the schematic or board canvas, the panels docked
+ * beside and below it (library, layers, ERC, DRC, and simulation), and the
+ * status bar. Owns the rules check results and which drawing mode is on.
+ */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { BoardZone } from "../bindings/BoardZone";
+import type { DrcViolation } from "../bindings/DrcViolation";
 import type { ErcViolation } from "../bindings/ErcViolation";
 import type { LibraryHit } from "../bindings/LibraryHit";
 import type { OpAnnotation } from "../bindings/OpAnnotation";
@@ -16,6 +23,7 @@ import {
   describeIpcError,
   fetchOpAnnotations,
   resolveProbe,
+  runDrc,
   runErc,
   startSimulation,
   subscribe,
@@ -30,9 +38,9 @@ import {
   formatZoom,
 } from "../viewport";
 import { BoardCanvas } from "./BoardCanvas";
-import { ErcPanel } from "./ErcPanel";
 import { LayersPanel } from "./LayersPanel";
 import { LibraryPanel } from "./LibraryPanel";
+import { RulesPanel, type RuleViolation } from "./RulesPanel";
 import { SimPanel, type SimRun } from "./SimPanel";
 import {
   type CanvasTool,
@@ -43,9 +51,9 @@ import { StatusBar, type StatusHint } from "./StatusBar";
 import { type EditorView, Toolbar } from "./Toolbar";
 import type { Trace } from "./WaveformViewer";
 
-/** The last ERC run, and the document revision it checked. */
-interface ErcResults {
-  violations: ErcViolation[];
+/** The last rules check run, and the document revision it checked. */
+interface CheckResults<V> {
+  violations: V[];
   revision: number;
   directory: string;
 }
@@ -75,13 +83,24 @@ function countOf(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-function ercSummary(violations: ErcViolation[]): string {
+/** What screen readers hear when the `check` run finishes. */
+function checkSummary(check: string, violations: RuleViolation[]): string {
   if (violations.length === 0) {
-    return "ERC complete: No violations found";
+    return `${check} complete: No violations found`;
   }
   const errors = violations.filter((item) => item.severity === "error").length;
   const warnings = violations.length - errors;
-  return `ERC complete: ${countOf(errors, "error")}, ${countOf(warnings, "warning")}`;
+  return `${check} complete: ${countOf(errors, "error")}, ${countOf(warnings, "warning")}`;
+}
+
+/** The second line of an ERC row: the items the violation involves. */
+function ercDetail(violation: ErcViolation): string {
+  return violation.items.join(", ");
+}
+
+/** The second line of a DRC row: the layer the violation is on. */
+function drcDetail(violation: DrcViolation): string {
+  return violation.layer ?? "Board";
 }
 
 interface EditorShellProps {
@@ -104,6 +123,12 @@ interface EditorShellProps {
   annotateTicket: number;
   /** Counts Electrical Rules Checker menu requests; each toggles the panel. */
   ercTicket: number;
+  /** Counts Design Rules Checker menu requests; each toggles the panel. */
+  drcTicket: number;
+  /** A zone outline was closed; asks for the new zone's settings. */
+  onAddZone: (outline: Xy[], layer: string) => void;
+  onEditZone: (zone: BoardZone) => void;
+  onFillZones: () => void;
   /** Increases when the ERC rule severities change; an open panel re-runs. */
   ercSettingsVersion: number;
   /** Counts Run Simulation menu requests; each increase starts one run. */
@@ -135,6 +160,10 @@ export function EditorShell({
   library,
   annotateTicket,
   ercTicket,
+  drcTicket,
+  onAddZone,
+  onEditZone,
+  onFillZones,
   ercSettingsVersion,
   simulationTicket,
   onOpenSimulationSettings,
@@ -149,7 +178,8 @@ export function EditorShell({
   const ercTicketRef = useRef(ercTicket);
   const ercSettingsRef = useRef(ercSettingsVersion);
   const [ercOpen, setErcOpen] = useState(false);
-  const [ercResults, setErcResults] = useState<ErcResults | null>(null);
+  const [ercResults, setErcResults] =
+    useState<CheckResults<ErcViolation> | null>(null);
   const [ercRunning, setErcRunning] = useState(false);
   const [ercError, setErcError] = useState<string | null>(null);
   const [ercAnnouncement, setErcAnnouncement] = useState("");
@@ -169,6 +199,16 @@ export function EditorShell({
   const [toolRequest, setToolRequest] = useState<CanvasTool | null>(null);
   const [ratsnestVisible, setRatsnestVisible] = useState(true);
   const [routeMode, setRouteMode] = useState(false);
+  const [zoneMode, setZoneMode] = useState(false);
+  const drcTicketRef = useRef(drcTicket);
+  const [drcOpen, setDrcOpen] = useState(false);
+  const [drcResults, setDrcResults] =
+    useState<CheckResults<DrcViolation> | null>(null);
+  const [drcRunning, setDrcRunning] = useState(false);
+  const [drcError, setDrcError] = useState<string | null>(null);
+  const [drcAnnouncement, setDrcAnnouncement] = useState("");
+  const [selectedDrcId, setSelectedDrcId] = useState<string | null>(null);
+  const [boardFocus, setBoardFocus] = useState<Xy | null>(null);
   const [layersOpen, setLayersOpen] = useState(wideWindow);
   const [activeLayer, setActiveLayer] = useState("F.Cu");
   const [hiddenLayers, setHiddenLayers] = useState(NO_LAYERS);
@@ -203,6 +243,72 @@ export function EditorShell({
       : null;
   const ercStale = results !== null && results.revision !== project.revision;
   const ercMarkers = ercOpen && results ? results.violations : NO_MARKERS;
+
+  const drcShown =
+    drcResults && drcResults.directory === project.directory
+      ? drcResults
+      : null;
+  const drcStale = drcShown !== null && drcShown.revision !== project.revision;
+  const drcMarkers = drcOpen && drcShown ? drcShown.violations : NO_MARKERS;
+
+  /** Turns route mode on or off; it and zone mode are never on together. */
+  const changeRouteMode = (active: boolean) => {
+    setRouteMode(active);
+    if (active) {
+      setZoneMode(false);
+    }
+  };
+
+  /** Turns zone mode on or off; it and route mode are never on together. */
+  const changeZoneMode = (active: boolean) => {
+    setZoneMode(active);
+    if (active) {
+      setRouteMode(false);
+    }
+  };
+
+  const runDrcCheck = () => {
+    const { revision, directory } = project;
+    setDrcRunning(true);
+    setDrcError(null);
+    void runDrc()
+      .then(
+        (violations) => {
+          setDrcResults({ violations, revision, directory });
+          setDrcAnnouncement(checkSummary("DRC", violations));
+          setSelectedDrcId((selected) =>
+            violations.some((item) => item.id === selected) ? selected : null,
+          );
+        },
+        (error: unknown) => setDrcError(describeIpcError(error)),
+      )
+      .finally(() => setDrcRunning(false));
+  };
+
+  const runDrcRef = useRef(runDrcCheck);
+  useLayoutEffect(() => {
+    runDrcRef.current = runDrcCheck;
+  });
+
+  useEffect(() => {
+    if (drcTicket === drcTicketRef.current) {
+      return;
+    }
+    drcTicketRef.current = drcTicket;
+    setDrcOpen((open) => !open);
+  }, [drcTicket]);
+
+  useEffect(() => {
+    // After the first run, an open panel checks the board again after each edit.
+    if (drcOpen && drcStale && !drcRunning && drcError === null) {
+      runDrcRef.current();
+    }
+  }, [drcOpen, drcStale, drcRunning, drcError]);
+
+  const jumpToDrc = (violation: DrcViolation) => {
+    setSelectedDrcId(violation.id);
+    setBoardFocus(violation.position);
+  };
 
   const simTicketRef = useRef(simulationTicket);
   const simStartRef = useRef(0);
@@ -376,7 +482,7 @@ export function EditorShell({
         (violations) => {
           setErcResults({ violations, revision, directory });
           setSelectedViolation(null);
-          setErcAnnouncement(ercSummary(violations));
+          setErcAnnouncement(checkSummary("ERC", violations));
         },
         (error: unknown) => setErcError(describeIpcError(error)),
       )
@@ -437,7 +543,12 @@ export function EditorShell({
         onEditStackup={onEditStackup}
         onEditDesignRules={onEditDesignRules}
         routeMode={routeMode}
-        onToggleRouteMode={() => setRouteMode((active) => !active)}
+        onToggleRouteMode={() => changeRouteMode(!routeMode)}
+        zoneMode={zoneMode}
+        onToggleZoneMode={() => changeZoneMode(!zoneMode)}
+        onFillZones={onFillZones}
+        drcOpen={drcOpen}
+        onToggleDrc={() => setDrcOpen((open) => !open)}
         ratsnestVisible={ratsnestVisible}
         onToggleRatsnest={() => setRatsnestVisible((shown) => !shown)}
         layersOpen={layersOpen}
@@ -483,7 +594,17 @@ export function EditorShell({
               activeLayer={shownLayer}
               onActiveLayerChange={setActiveLayer}
               routeMode={routeMode}
-              onRouteModeChange={setRouteMode}
+              onRouteModeChange={changeRouteMode}
+              zoneMode={zoneMode}
+              onZoneModeChange={changeZoneMode}
+              onZoneOutline={onAddZone}
+              onEditZone={onEditZone}
+              markers={drcMarkers}
+              markersStale={drcStale}
+              selectedMarkerId={drcOpen ? selectedDrcId : null}
+              onSelectMarker={setSelectedDrcId}
+              focusRequest={boardFocus}
+              onFocusRequestConsumed={() => setBoardFocus(null)}
               notice={boardNotice}
               onNoticeConsumed={onBoardNoticeConsumed}
               onHintChange={setHint}
@@ -491,6 +612,24 @@ export function EditorShell({
               onResize={onCanvasResize}
               onCursorMove={setCursor}
             />
+            {drcOpen && (
+              <RulesPanel
+                title="Design Rules Checker"
+                check="DRC"
+                intro="Run DRC to check the board for clearance, short, edge, keepout, size, and connection violations."
+                violations={drcShown?.violations ?? null}
+                detail={drcDetail}
+                stale={drcStale}
+                running={drcRunning}
+                error={drcError}
+                selectedId={selectedDrcId}
+                announcement={drcAnnouncement}
+                onRun={runDrcCheck}
+                onSelect={(violation) => setSelectedDrcId(violation.id)}
+                onJump={jumpToDrc}
+                onClose={() => setDrcOpen(false)}
+              />
+            )}
           </div>
           {layersOpen && (
             <LayersPanel
@@ -556,8 +695,12 @@ export function EditorShell({
               onCursorMove={setCursor}
             />
             {ercOpen && (
-              <ErcPanel
+              <RulesPanel
+                title="Electrical Rules Checker"
+                check="ERC"
+                intro="Run ERC to check for electrical rules violations."
                 violations={results?.violations ?? null}
+                detail={ercDetail}
                 stale={ercStale}
                 running={ercRunning}
                 error={ercError}

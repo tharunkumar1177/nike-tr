@@ -1,11 +1,32 @@
+/**
+ * The rules checker panel the schematic's ERC and the board's DRC share: runs
+ * the check, lists its violations grouped by severity as a listbox, marks the
+ * results out of date after an edit, and jumps to a violation on Enter or
+ * click.
+ */
 import { type KeyboardEvent, type ReactNode, useEffect, useId } from "react";
-import type { ErcViolation } from "../bindings/ErcViolation";
+import type { ErcSeverity } from "../bindings/ErcSeverity";
 import { CheckIcon, ErrorIcon, RemoveIcon, WarningIcon } from "./icons";
 
-interface ErcPanelProps {
+/** What the panel lists: ERC and DRC violations share these fields. */
+export interface RuleViolation {
+  id: string;
+  severity: ErcSeverity;
+  message: string;
+}
+
+interface RulesPanelProps<V extends RuleViolation> {
+  /** The checker's name, such as `Electrical Rules Checker`. */
+  title: string;
+  /** The check's short name on its run button, such as `ERC`. */
+  check: string;
+  /** What the check looks for, shown before its first run. */
+  intro: string;
   /** `null` until the check has run. */
-  violations: ErcViolation[] | null;
-  /** The schematic changed since the last run. */
+  violations: V[] | null;
+  /** The second line of a violation's row. */
+  detail: (violation: V) => string;
+  /** The document changed since the last run. */
   stale: boolean;
   running: boolean;
   error: string | null;
@@ -13,15 +34,21 @@ interface ErcPanelProps {
   /** Read by screen readers when a run finishes. */
   announcement: string;
   onRun: () => void;
-  onOpenSeverities: () => void;
-  onSelect: (violation: ErcViolation) => void;
+  /** Opens the rule severities; the button shows only when this is set. */
+  onOpenSeverities?: () => void;
+  onSelect: (violation: V) => void;
   /** Selects the violation and shows it on the canvas. */
-  onJump: (violation: ErcViolation) => void;
+  onJump: (violation: V) => void;
   onClose: () => void;
 }
 
-export function ErcPanel({
+/** A rules checker panel docked below the canvas. */
+export function RulesPanel<V extends RuleViolation>({
+  title,
+  check,
+  intro,
   violations,
+  detail,
   stale,
   running,
   error,
@@ -32,7 +59,7 @@ export function ErcPanel({
   onSelect,
   onJump,
   onClose,
-}: ErcPanelProps) {
+}: RulesPanelProps<V>) {
   const idPrefix = useId();
   const optionId = (index: number) => `${idPrefix}-violation-${index}`;
   const list = violations ?? [];
@@ -99,15 +126,13 @@ export function ErcPanel({
   } else if (violations === null) {
     content = (
       <div className="erc-panel__state">
-        <p className="erc-panel__note">
-          Run ERC to check for electrical rules violations.
-        </p>
+        <p className="erc-panel__note">{intro}</p>
         <button
           type="button"
           className="button button--primary"
           onClick={onRun}
         >
-          Run ERC
+          Run {check}
         </button>
       </div>
     );
@@ -130,7 +155,7 @@ export function ErcPanel({
         tabIndex={0}
         onKeyDown={handleKeyDown}
       >
-        {groups.map(({ severity, title }) => {
+        {groups.map(({ severity, title: groupTitle }) => {
           const members = list.filter((item) => item.severity === severity);
           if (members.length === 0) {
             return null;
@@ -139,7 +164,7 @@ export function ErcPanel({
           return (
             <div key={severity} role="group" aria-labelledby={headerId}>
               <div id={headerId} className="erc-panel__group">
-                {title} ({members.length})
+                {groupTitle} ({members.length})
               </div>
               {members.map((violation) => {
                 const index = list.indexOf(violation);
@@ -162,7 +187,7 @@ export function ErcPanel({
                         {violation.message}
                       </span>
                       <span className="erc-row__detail">
-                        {violation.items.join(", ")}
+                        {detail(violation)}
                       </span>
                     </span>
                   </div>
@@ -177,14 +202,16 @@ export function ErcPanel({
 
   const showRun = violations !== null || error !== null;
   return (
-    <section className="erc-panel" aria-label="Electrical Rules Checker">
+    <section className="erc-panel" aria-label={title}>
       <header className="erc-panel__header">
-        <h2 className="erc-panel__title">Electrical Rules Checker</h2>
+        <h2 className="erc-panel__title">{title}</h2>
         {stale && <span className="erc-panel__badge">Out of date</span>}
         <div className="erc-panel__actions">
-          <button type="button" className="button" onClick={onOpenSeverities}>
-            Rule Severities
-          </button>
+          {onOpenSeverities && (
+            <button type="button" className="button" onClick={onOpenSeverities}>
+              Rule Severities
+            </button>
+          )}
           {showRun && (
             <button
               type="button"
@@ -192,13 +219,13 @@ export function ErcPanel({
               disabled={running}
               onClick={onRun}
             >
-              Run ERC
+              Run {check}
             </button>
           )}
           <button
             type="button"
             className="icon-button"
-            aria-label="Close Electrical Rules Checker"
+            aria-label={`Close ${title}`}
             onClick={onClose}
           >
             <RemoveIcon />

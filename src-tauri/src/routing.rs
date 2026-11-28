@@ -1,10 +1,18 @@
-//! Routed copper as the UI sees it: tracks, vias, and zones, the design rules, and the
-//! finished interactive route the UI sends back to be committed.
+//! Routed copper as the UI sees it: tracks, vias, and zones, the design rules, the
+//! finished interactive route and zone settings the UI sends back to be committed, and the
+//! design rules violations.
+
+use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use tron_core::{Board, DesignRules, Nm, Point, RouteRequest, RouteSegment, Track, Via, Xy, Zone};
+use tron_core::{
+    Board, DesignRules, DrcItem, DrcRule, Nm, PadConnection, Point, RouteRequest, RouteSegment,
+    Track, Via, Xy, Zone, ZoneSettings,
+};
 use ts_rs::TS;
 use uuid::Uuid;
+
+use crate::ipc::ErcSeverity;
 
 /// A straight track on the board.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
@@ -72,7 +80,42 @@ pub struct BoardZoneFill {
     pub points: Vec<Xy>,
 }
 
-/// A copper zone or rule area on the board, with its fill.
+/// How a zone joins pads of its own net.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ZoneConnection {
+    Thermal,
+    Solid,
+    ThermalThroughHoleOnly,
+    None,
+}
+
+impl From<PadConnection> for ZoneConnection {
+    /// The IPC form of a pad connection.
+    fn from(connection: PadConnection) -> ZoneConnection {
+        match connection {
+            PadConnection::Thermal => ZoneConnection::Thermal,
+            PadConnection::Solid => ZoneConnection::Solid,
+            PadConnection::ThermalThroughHoleOnly => ZoneConnection::ThermalThroughHoleOnly,
+            PadConnection::None => ZoneConnection::None,
+        }
+    }
+}
+
+impl From<ZoneConnection> for PadConnection {
+    /// The core form of the pad connection the UI sent.
+    fn from(connection: ZoneConnection) -> PadConnection {
+        match connection {
+            ZoneConnection::Thermal => PadConnection::Thermal,
+            ZoneConnection::Solid => PadConnection::Solid,
+            ZoneConnection::ThermalThroughHoleOnly => PadConnection::ThermalThroughHoleOnly,
+            ZoneConnection::None => PadConnection::None,
+        }
+    }
+}
+
+/// A copper zone or rule area on the board, with its settings and fill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -83,6 +126,15 @@ pub struct BoardZone {
     pub layers: Vec<String>,
     pub outline: Vec<Xy>,
     pub priority: u32,
+    pub connection: ZoneConnection,
+    #[ts(type = "number")]
+    pub clearance_nm: i64,
+    #[ts(type = "number")]
+    pub min_thickness_nm: i64,
+    #[ts(type = "number")]
+    pub thermal_gap_nm: i64,
+    #[ts(type = "number")]
+    pub thermal_spoke_nm: i64,
     pub keepout: bool,
     pub fills: Vec<BoardZoneFill>,
 }
@@ -105,9 +157,123 @@ impl From<&Zone> for BoardZone {
             layers: zone.layers.clone(),
             outline: zone.outline.iter().copied().map(Xy::from).collect(),
             priority: zone.priority,
+            connection: zone.connection.into(),
+            clearance_nm: zone.clearance.0,
+            min_thickness_nm: zone.min_thickness.0,
+            thermal_gap_nm: zone.thermal_gap.0,
+            thermal_spoke_nm: zone.thermal_spoke.0,
             keepout: zone.keepout,
             fills,
         }
+    }
+}
+
+/// The settings of a zone the UI adds or edits, in nanometers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ZoneProperties {
+    pub net: Option<String>,
+    pub name: Option<String>,
+    pub layer: String,
+    pub priority: u32,
+    pub connection: ZoneConnection,
+    #[ts(type = "number")]
+    pub clearance_nm: i64,
+    #[ts(type = "number")]
+    pub min_thickness_nm: i64,
+    #[ts(type = "number")]
+    pub thermal_gap_nm: i64,
+    #[ts(type = "number")]
+    pub thermal_spoke_nm: i64,
+    pub keepout: bool,
+}
+
+impl From<ZoneProperties> for ZoneSettings {
+    /// The core form of the zone settings the UI sent. An empty name is no name.
+    fn from(zone: ZoneProperties) -> ZoneSettings {
+        ZoneSettings {
+            net: zone.net,
+            name: zone.name.filter(|name| !name.is_empty()),
+            layer: zone.layer,
+            priority: zone.priority,
+            connection: zone.connection.into(),
+            clearance: Nm(zone.clearance_nm),
+            min_thickness: Nm(zone.min_thickness_nm),
+            thermal_gap: Nm(zone.thermal_gap_nm),
+            thermal_spoke: Nm(zone.thermal_spoke_nm),
+            keepout: zone.keepout,
+        }
+    }
+}
+
+/// One design rules violation, located on the board.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DrcViolation {
+    pub id: String,
+    pub rule: String,
+    pub severity: ErcSeverity,
+    pub message: String,
+    pub position: Xy,
+    pub layer: Option<String>,
+    pub uuids: Vec<Uuid>,
+}
+
+/// The IPC form of `violations`. Unrouted connections are warnings and the rest errors.
+/// Each id is the rule and the items involved, or the message when there are none, so a
+/// violation keeps its id across runs while it lasts.
+pub(crate) fn drc_violations(violations: Vec<tron_core::DrcViolation>) -> Vec<DrcViolation> {
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::with_capacity(violations.len());
+    for violation in violations {
+        let key = violation.rule.key();
+        let mut id = if violation.items.is_empty() {
+            format!("{key}:{}", violation.message)
+        } else {
+            let items: Vec<String> = violation.items.iter().map(item_id).collect();
+            format!("{key}:{}", items.join("|"))
+        };
+        let repeats = seen.entry(id.clone()).or_default();
+        *repeats += 1;
+        if *repeats > 1 {
+            id = format!("{id}#{repeats}");
+        }
+        let severity = match violation.rule {
+            DrcRule::Unconnected => ErcSeverity::Warning,
+            _ => ErcSeverity::Error,
+        };
+        let mut uuids: Vec<Uuid> = violation.items.iter().map(item_uuid).collect();
+        uuids.dedup();
+        out.push(DrcViolation {
+            id,
+            rule: key.to_owned(),
+            severity,
+            message: violation.message,
+            position: Xy::from(violation.position),
+            layer: violation.layer,
+            uuids,
+        });
+    }
+    out
+}
+
+/// A stable name for a violation item.
+fn item_id(item: &DrcItem) -> String {
+    match item {
+        DrcItem::Pad { footprint, number } => format!("pad:{footprint}:{number}"),
+        DrcItem::Track(uuid) => format!("track:{uuid}"),
+        DrcItem::Via(uuid) => format!("via:{uuid}"),
+        DrcItem::Zone(uuid) => format!("zone:{uuid}"),
+    }
+}
+
+/// The board item a violation item belongs to: the footprint, for a pad.
+fn item_uuid(item: &DrcItem) -> Uuid {
+    match item {
+        DrcItem::Pad { footprint, .. } => *footprint,
+        DrcItem::Track(uuid) | DrcItem::Via(uuid) | DrcItem::Zone(uuid) => *uuid,
     }
 }
 
@@ -277,5 +443,71 @@ mod tests {
         assert_eq!(request.vias.len(), 1);
         let rules = BoardDesignRules::from(DesignRules::default());
         assert_eq!(DesignRules::from(rules), DesignRules::default());
+    }
+
+    #[test]
+    fn zones_serialize_their_settings_and_read_back_edits() {
+        let board = Board::parse(
+            "(kicad_pcb (version 20260206) \
+             (zone (net \"GND\") (layer \"F.Cu\") \
+             (uuid \"00000000-0000-4000-8000-000000000003\") (hatch edge 0.5) (priority 2) (connect_pads yes (clearance 0.3)) \
+             (min_thickness 0.25) (fill (thermal_gap 0.5) (thermal_bridge_width 0.4)) \
+             (polygon (pts (xy 0 0) (xy 10 0) (xy 10 10)))))",
+        )
+        .unwrap();
+        let zones = serde_json::to_value(board_zones(&board)).unwrap();
+        assert_eq!(zones[0]["connection"], "solid");
+        assert_eq!(zones[0]["clearanceNm"], 300_000);
+        assert_eq!(zones[0]["thermalSpokeNm"], 400_000);
+        assert_eq!(zones[0]["priority"], 2);
+
+        let payload = serde_json::json!({
+            "net": null,
+            "name": "",
+            "layer": "B.Cu",
+            "priority": 0,
+            "connection": "thermalThroughHoleOnly",
+            "clearanceNm": 500_000,
+            "minThicknessNm": 250_000,
+            "thermalGapNm": 500_000,
+            "thermalSpokeNm": 500_000,
+            "keepout": true
+        });
+        let properties: ZoneProperties = serde_json::from_value(payload).unwrap();
+        let settings = ZoneSettings::from(properties);
+        assert_eq!(settings.name, None);
+        assert_eq!(settings.connection, PadConnection::ThermalThroughHoleOnly);
+        assert!(settings.keepout);
+    }
+
+    #[test]
+    fn drc_violations_get_stable_ids_and_severities() {
+        let track = Uuid::from_u128(1);
+        let footprint = Uuid::from_u128(2);
+        let violation = |rule, items: Vec<DrcItem>| tron_core::DrcViolation {
+            rule,
+            message: "Unrouted connection on net A, 1 mm long".to_owned(),
+            position: Point::new(Nm(1), Nm(2)),
+            layer: None,
+            items,
+        };
+        let pad = DrcItem::Pad {
+            footprint,
+            number: "1".to_owned(),
+        };
+        let violations = drc_violations(vec![
+            violation(DrcRule::Short, vec![pad, DrcItem::Track(track)]),
+            violation(DrcRule::Unconnected, Vec::new()),
+            violation(DrcRule::Unconnected, Vec::new()),
+        ]);
+        let short = &violations[0];
+        assert_eq!(short.id, format!("short:pad:{footprint}:1|track:{track}"));
+        assert_eq!(short.severity, ErcSeverity::Error);
+        assert_eq!(short.uuids, [footprint, track]);
+        assert_eq!(violations[1].severity, ErcSeverity::Warning);
+        assert_ne!(violations[1].id, violations[2].id);
+        let json = serde_json::to_value(short).unwrap();
+        assert_eq!(json["position"], serde_json::json!([1, 2]));
+        assert_eq!(json["rule"], "short");
     }
 }

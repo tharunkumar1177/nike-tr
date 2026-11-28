@@ -289,3 +289,24 @@ export function RatsnestIcon() {
     </Icon>
   );
 }
+
+/** A polygon with hatched copper: a zone. */
+export function ZoneIcon() {
+  return (
+    <Icon>
+      <path d="M4 7 10 3l10 4v10l-8 4-8-4Z" />
+      <path d="m8 15 6-6M11 17l6-6" />
+    </Icon>
+  );
+}
+
+/** A paint bucket: fill the zones. */
+export function FillIcon() {
+  return (
+    <Icon>
+      <path d="m5 11 7-7 7 7-7 7Z" />
+      <path d="M5 11h14" />
+      <path d="M20 16c0 1.5-1 2.5-2 2.5s-2-1-2-2.5 2-3.5 2-3.5 2 2 2 3.5Z" />
+    </Icon>
+  );
+}
