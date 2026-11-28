@@ -15,7 +15,7 @@ tron-core = { workspace = true }
 zip = { workspace = true }
 
 [dev-dependencies]
-gerber-parser = { workspace = true }
+gerber_parser = { workspace = true }
 gerber-types = { workspace = true }
 tempfile = { workspace = true }
 uuid = { workspace = true }

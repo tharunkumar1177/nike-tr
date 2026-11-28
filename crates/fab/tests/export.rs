@@ -1,6 +1,6 @@
 //! Fabrication output of real boards: golden files for a small board whose every number can
 //! be checked by hand, and a read-back of every Gerber layer through the independent
-//! `gerber-parser` crate, which must yield the geometry the board holds.
+//! `gerber_parser` crate, which must yield the geometry the board holds.
 
 use std::collections::HashMap;
 use std::fs;
@@ -327,7 +327,7 @@ fn nm(mm: f64) -> Nm {
     Nm((mm * 1_000_000.0).round() as i64)
 }
 
-/// The aperture `gerber-parser` read, in nanometers.
+/// The aperture `gerber_parser` read, in nanometers.
 fn read_aperture(aperture: &gerber_types::Aperture) -> Aperture {
     match aperture {
         gerber_types::Aperture::Circle(circle) => Aperture::Circle(nm(circle.diameter)),
@@ -338,7 +338,7 @@ fn read_aperture(aperture: &gerber_types::Aperture) -> Aperture {
 }
 
 /// Rebuilds the objects of a Gerber file, in board coordinates, from the commands
-/// `gerber-parser` read: flashes, strokes as polylines, and regions without their closing
+/// `gerber_parser` read: flashes, strokes as polylines, and regions without their closing
 /// point.
 struct Reader {
     apertures: HashMap<i32, Aperture>,
@@ -443,12 +443,12 @@ impl Reader {
     }
 }
 
-/// The objects of the Gerber file `text` as `gerber-parser` reads it. Fails when the parser
+/// The objects of the Gerber file `text` as `gerber_parser` reads it. Fails when the parser
 /// reports any error.
 fn read_back(text: &str) -> Vec<Object> {
     let doc = match gerber_parser::parse(BufReader::new(text.as_bytes())) {
         Ok(doc) => doc,
-        Err((_, error)) => panic!("gerber-parser failed: {error:?}\n{text}"),
+        Err((_, error)) => panic!("gerber_parser failed: {error:?}\n{text}"),
     };
     let mut errors = Vec::new();
     for error in doc.errors() {

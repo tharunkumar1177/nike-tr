@@ -10,7 +10,7 @@ publish = false
 
 [workspace.dependencies]
 flate2 = "1.1.10"
-gerber-parser = "0.5.0"
+gerber_parser = "0.5.0"
 gerber-types = "0.7.0"
 i_overlay = "9.2.1"
 libloading = "0.8.9"
