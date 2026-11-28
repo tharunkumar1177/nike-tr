@@ -1,9 +1,10 @@
 /**
  * Draws the board scene onto the board canvas: the Edge.Cuts outline, zone
  * fills, tracks from the bottom layer up, vias, back then front footprints
- * with their pads and Reference and Value text, the ratsnest, the route being
- * drawn, and the hover and selection marks. The context arrives in screen
- * space (CSS pixels); world geometry is in board nanometers with Y down.
+ * with their pads and Reference and Value text, the ratsnest, the route or
+ * zone outline being drawn, DRC markers, and the hover and selection marks.
+ * The context arrives in screen space (CSS pixels); world geometry is in
+ * board nanometers with Y down.
  */
 import type { BoardFootprint } from "./bindings/BoardFootprint";
 import type { BoardPad } from "./bindings/BoardPad";
@@ -18,6 +19,7 @@ import { offsetFootprint, padCornerRadius } from "./board";
 import { MIN_LINE_PX } from "./drawShapes";
 import { arcThrough } from "./libraryPreview";
 import { layerColorToken } from "./routing";
+import { type ErcMarker, MARKER_PX } from "./schematicDraw";
 import {
   NM_PER_MM,
   type ScreenPoint,
@@ -25,6 +27,15 @@ import {
   pxPerNm,
   worldToScreen,
 } from "./viewport";
+import { ZONE_CLOSE_PX } from "./zone";
+
+/** The zone outline being drawn, as the canvas previews it. */
+export interface ZoneDraftPreview {
+  corners: Xy[];
+  /** The snapped cursor, where the next corner would go. */
+  pending: Xy | null;
+  layer: string;
+}
 
 /** The route being drawn, as the canvas previews it. */
 export interface RoutePreview {
@@ -51,12 +62,18 @@ export interface BoardScene {
   layers: string[];
   /** The copper layers shown; tracks and fills on other layers are left out. */
   visibleLayers: ReadonlySet<string>;
-  /** The selected footprint, track, or via. */
+  /** The selected footprint, track, via, or zone. */
   selectedUuid: string | null;
   hoverUuid: string | null;
   /** In-progress drag: the local preview offset of one footprint. */
   drag: { uuid: string; dx: number; dy: number } | null;
   route: RoutePreview | null;
+  zoneDraft: ZoneDraftPreview | null;
+  /** DRC violations, drawn as diamonds over the board. */
+  markers: ErcMarker[];
+  /** The board changed since the markers were found; they fade. */
+  markersStale: boolean;
+  selectedMarkerId: string | null;
 }
 
 /** Reference and Value text height on the board. */
@@ -75,6 +92,12 @@ const SELECTION_PADDING_PX = 4;
 const DIM_ALPHA = 0.35;
 /** Zone fills are their layer's color at this opacity. */
 const ZONE_FILL_ALPHA = 0.3;
+/** Width of a selected zone's outline, in screen pixels. */
+const SELECTED_ZONE_PX = 2;
+/** Width of a DRC marker's stroke, in screen pixels. */
+const MARKER_LINE_PX = 2;
+/** Markers from a check older than the board fade to this opacity. */
+const STALE_MARKER_ALPHA = 0.5;
 
 /** The value of a CSS custom property on the canvas. */
 function token(styles: CSSStyleDeclaration, name: string): string {
@@ -330,6 +353,7 @@ function drawZones(
   scene: BoardScene,
   color: (layer: string) => string,
   dimmed: (net: string | null) => boolean,
+  focus: string,
 ) {
   for (const zone of scene.zones) {
     const shown = zone.layers.filter((layer) => scene.visibleLayers.has(layer));
@@ -354,8 +378,9 @@ function drawZones(
         context.restore();
       }
     }
-    context.strokeStyle = color(first);
-    context.lineWidth = 1;
+    const selected = zone.uuid === scene.selectedUuid;
+    context.strokeStyle = selected ? focus : color(first);
+    context.lineWidth = selected ? SELECTED_ZONE_PX : 1;
     if (zone.keepout) {
       context.setLineDash(SELECTION_DASH);
     }
@@ -363,6 +388,66 @@ function drawZones(
     context.stroke();
     context.restore();
   }
+}
+
+/**
+ * Draws the zone outline being drawn: its fixed edges solid, the edge to the
+ * cursor dashed, and a ring around the first corner, where a click closes it.
+ */
+function drawZoneDraft(
+  context: CanvasRenderingContext2D,
+  viewport: Viewport,
+  draft: ZoneDraftPreview,
+  color: string,
+) {
+  const points = draft.corners.map(([x, y]) => worldToScreen(viewport, x, y));
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (first === undefined || last === undefined) {
+    return;
+  }
+  context.save();
+  context.strokeStyle = color;
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(first.x, first.y);
+  for (const point of points.slice(1)) {
+    context.lineTo(point.x, point.y);
+  }
+  context.stroke();
+  if (draft.pending) {
+    const to = worldToScreen(viewport, draft.pending[0], draft.pending[1]);
+    context.setLineDash(SELECTION_DASH);
+    context.beginPath();
+    context.moveTo(last.x, last.y);
+    context.lineTo(to.x, to.y);
+    context.stroke();
+    context.setLineDash([]);
+  }
+  context.beginPath();
+  context.arc(first.x, first.y, ZONE_CLOSE_PX, 0, 2 * Math.PI);
+  context.stroke();
+  context.restore();
+}
+
+/** Draws a DRC marker: a hollow diamond centered on the violation. */
+function drawMarker(
+  context: CanvasRenderingContext2D,
+  viewport: Viewport,
+  position: Xy,
+  color: string,
+) {
+  const at = worldToScreen(viewport, position[0], position[1]);
+  const half = MARKER_PX / 2;
+  context.beginPath();
+  context.moveTo(at.x, at.y - half);
+  context.lineTo(at.x + half, at.y);
+  context.lineTo(at.x, at.y + half);
+  context.lineTo(at.x - half, at.y);
+  context.closePath();
+  context.strokeStyle = color;
+  context.lineWidth = MARKER_LINE_PX;
+  context.stroke();
 }
 
 /** Draws the route being drawn: fixed pieces solid, the leg to the cursor dashed. */
@@ -438,7 +523,7 @@ export function drawBoardScene(
   }
   context.restore();
 
-  drawZones(context, viewport, scene, color, dimmed);
+  drawZones(context, viewport, scene, color, dimmed, focus);
 
   context.save();
   context.lineCap = "round";
@@ -520,6 +605,27 @@ export function drawBoardScene(
 
   if (route) {
     drawRoute(context, viewport, route, color, viaColor, hole);
+  }
+  if (scene.zoneDraft) {
+    const draftColor = color(scene.zoneDraft.layer);
+    drawZoneDraft(context, viewport, scene.zoneDraft, draftColor);
+  }
+
+  if (scene.markers.length > 0) {
+    const error = token(styles, "--color-text-error");
+    const warning = token(styles, "--color-text-warning");
+    context.save();
+    if (scene.markersStale) {
+      context.globalAlpha = STALE_MARKER_ALPHA;
+    }
+    for (const marker of scene.markers) {
+      let markerColor = marker.severity === "error" ? error : warning;
+      if (marker.id === scene.selectedMarkerId) {
+        markerColor = focus;
+      }
+      drawMarker(context, viewport, marker.position, markerColor);
+    }
+    context.restore();
   }
 
   for (const footprint of drawn) {

@@ -5,6 +5,7 @@ pub mod board_update;
 pub mod connectivity;
 pub mod copper;
 pub mod design_rules;
+pub mod drc;
 pub mod erc;
 pub mod error;
 pub mod footprint;
@@ -23,6 +24,7 @@ pub mod sexpr;
 pub mod symbol;
 pub mod units;
 pub mod wiring;
+pub mod zone_fill;
 
 pub use board::{
     Board, BoardGraphic, Layer, LayerKind, OutlineShape, Stackup, StackupLayer, layer_ordinal,
@@ -32,6 +34,7 @@ pub use board_update::{
     FootprintReplacement, PadNetChange, PlannedFootprint, plan_board_update, required_footprints,
 };
 pub use design_rules::DesignRules;
+pub use drc::{DrcItem, DrcRule, DrcViolation, check_board};
 pub use erc::{ERC_RULES, ErcRule, RuleSeverities, RuleSeverity, Severity, Violation};
 pub use error::CoreError;
 pub use footprint::{Footprint, Pad, Side};
@@ -44,7 +47,9 @@ pub use netlist::{Net, NetNode, netlist};
 pub use project::{Project, validate_name, write_atomic};
 pub use project_file::ProjectFile;
 pub use ratsnest::{Ratsnest, RatsnestLine};
-pub use route::{PadConnection, RouteRequest, RouteSegment, Track, Via, Zone, ZoneFill};
+pub use route::{
+    PadConnection, RouteRequest, RouteSegment, Track, Via, Zone, ZoneFill, ZoneSettings,
+};
 pub use session::{Changes, Command, FieldEdit, FootprintTransform, Session, SymbolTransform};
 pub use symbol::{Fill, Pin, Shape, SymbolGraphics, SymbolPreview, Xy, unit_count};
 pub use units::{Angle, Nm, Point, UnitError};

@@ -6,6 +6,7 @@ import {
   BoardUpdateIcon,
   ErcIcon,
   EyeIcon,
+  FillIcon,
   GlobalLabelIcon,
   LabelIcon,
   LayersIcon,
@@ -24,6 +25,7 @@ import {
   StopIcon,
   UndoIcon,
   WireIcon,
+  ZoneIcon,
 } from "./icons";
 
 interface IconButtonProps {
@@ -105,6 +107,11 @@ interface ToolbarProps {
   onEditDesignRules: () => void;
   routeMode: boolean;
   onToggleRouteMode: () => void;
+  zoneMode: boolean;
+  onToggleZoneMode: () => void;
+  onFillZones: () => void;
+  drcOpen: boolean;
+  onToggleDrc: () => void;
   ratsnestVisible: boolean;
   onToggleRatsnest: () => void;
   layersOpen: boolean;
@@ -142,6 +149,11 @@ export function Toolbar({
   onEditDesignRules,
   routeMode,
   onToggleRouteMode,
+  zoneMode,
+  onToggleZoneMode,
+  onFillZones,
+  drcOpen,
+  onToggleDrc,
   ratsnestVisible,
   onToggleRatsnest,
   layersOpen,
@@ -247,6 +259,14 @@ export function Toolbar({
           >
             <RulesIcon />
           </IconButton>
+          <IconButton
+            label="Design Rules Checker"
+            pressed={drcOpen}
+            disabled={disabled}
+            onClick={onToggleDrc}
+          >
+            <ErcIcon />
+          </IconButton>
           <span className="toolbar__separator" aria-hidden="true" />
           <IconButton
             label="Route track"
@@ -256,6 +276,23 @@ export function Toolbar({
             onClick={onToggleRouteMode}
           >
             <RouteIcon />
+          </IconButton>
+          <IconButton
+            label="Add zone"
+            shortcut="Z"
+            pressed={zoneMode}
+            disabled={disabled}
+            onClick={onToggleZoneMode}
+          >
+            <ZoneIcon />
+          </IconButton>
+          <IconButton
+            label="Fill All Zones"
+            shortcut="B"
+            disabled={disabled}
+            onClick={onFillZones}
+          >
+            <FillIcon />
           </IconButton>
         </div>
         <div className="toolbar__group">

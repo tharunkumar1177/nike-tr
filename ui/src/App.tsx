@@ -10,13 +10,16 @@ import {
 import type { AnalysisSettings } from "./bindings/AnalysisSettings";
 import type { AppInfo } from "./bindings/AppInfo";
 import type { BoardDesignRules } from "./bindings/BoardDesignRules";
+import type { BoardZone } from "./bindings/BoardZone";
 import type { ErcRuleSeverity } from "./bindings/ErcRuleSeverity";
 import type { OutlineGraphic } from "./bindings/OutlineGraphic";
 import type { ProjectProperties } from "./bindings/ProjectProperties";
 import type { ProjectSnapshot } from "./bindings/ProjectSnapshot";
 import type { RecentProject } from "./bindings/RecentProject";
 import type { Xy } from "./bindings/Xy";
+import type { ZoneProperties } from "./bindings/ZoneProperties";
 import { fitBoard } from "./board";
+import { copperLayerNames } from "./boardSetup";
 import { BoardOutlineDialog } from "./components/BoardOutlineDialog";
 import { BoardUpdateDialog } from "./components/BoardUpdateDialog";
 import { DesignRulesDialog } from "./components/DesignRulesDialog";
@@ -31,11 +34,13 @@ import { SimulationSettingsDialog } from "./components/SimulationSettingsDialog"
 import type { EditorView } from "./components/Toolbar";
 import { UnsavedChangesDialog } from "./components/UnsavedChangesDialog";
 import { type RecentState, WelcomeScreen } from "./components/WelcomeScreen";
+import { ZoneDialog } from "./components/ZoneDialog";
 import {
   CLOSE_REQUESTED_EVENT,
   type ErrorReport,
   MENU_EVENT,
   OPEN_RECENT_PREFIX,
+  addZone,
   cancelSimulation,
   closeProject,
   closeWindow,
@@ -46,6 +51,8 @@ import {
   editErcSeverities,
   editProjectProperties,
   editStackup,
+  editZone,
+  fillZones,
   getAppInfo,
   listRecentProjects,
   openProject,
@@ -56,6 +63,7 @@ import {
   subscribe,
   toErrorReport,
   undo,
+  unfillZones,
 } from "./ipc";
 import { parentDirectory } from "./paths";
 import { useLibraryStatus } from "./useLibraryStatus";
@@ -68,6 +76,7 @@ import {
   zoomAt,
   zoomToLevel,
 } from "./viewport";
+import { boardNets } from "./zone";
 
 /** What to do once the user has dealt with unsaved changes. */
 type LeaveAction =
@@ -86,6 +95,8 @@ type ModalState =
   | { type: "boardOutline" }
   | { type: "layerStackup" }
   | { type: "designRules" }
+  /** Adds a zone on a drawn outline, or edits `zone` when it is set. */
+  | { type: "zone"; zone: BoardZone | null; outline: Xy[]; layer: string }
   | { type: "unsaved"; next: LeaveAction }
   | {
       type: "error";
@@ -116,6 +127,7 @@ export function App() {
   const [libraryDialogOpen, setLibraryDialogOpen] = useState(false);
   const [annotateTicket, setAnnotateTicket] = useState(0);
   const [ercTicket, setErcTicket] = useState(0);
+  const [drcTicket, setDrcTicket] = useState(0);
   const [simulationTicket, setSimulationTicket] = useState(0);
   const libraryOffered = useRef(false);
   const closeLibraryDialog = useCallback(() => setLibraryDialogOpen(false), []);
@@ -503,6 +515,41 @@ export function App() {
     return null;
   }
 
+  /** Adds the zone on `outline`, or gives `zone` new settings. */
+  async function applyZone(
+    zone: BoardZone | null,
+    outline: Xy[],
+    properties: ZoneProperties,
+  ): Promise<ErrorReport | null> {
+    try {
+      if (zone === null) {
+        await addZone(properties, outline);
+      } else {
+        await editZone(zone.uuid, properties);
+      }
+    } catch (error) {
+      return toErrorReport(error);
+    }
+    setModal(null);
+    setBoardNotice(zone === null ? "Zone added." : "Zone updated.");
+    return null;
+  }
+
+  /** Fills every zone, or removes every fill, and shows the board. */
+  async function refillZones(fill: boolean) {
+    setView("board");
+    try {
+      await (fill ? fillZones() : unfillZones());
+    } catch (error) {
+      showError(
+        fill ? "Couldn't fill zones" : "Couldn't remove zone fills",
+        error,
+      );
+      return;
+    }
+    setBoardNotice(fill ? "Zones filled." : "Zone fills removed.");
+  }
+
   function handleMenu(id: string) {
     if (busy !== null || modal !== null || libraryDialogOpen) {
       return;
@@ -571,6 +618,16 @@ export function App() {
         return;
       case "design-rules":
         setModal({ type: "designRules" });
+        return;
+      case "design-rules-checker":
+        setView("board");
+        setDrcTicket((ticket) => ticket + 1);
+        return;
+      case "fill-zones":
+        void refillZones(true);
+        return;
+      case "unfill-zones":
+        void refillZones(false);
         return;
       case "annotate-schematic":
         setAnnotateTicket((ticket) => ticket + 1);
@@ -700,6 +757,20 @@ export function App() {
             onCancel={dismiss}
           />
         ) : null;
+      case "zone":
+        return project ? (
+          <ZoneDialog
+            zone={current.zone}
+            layer={current.layer}
+            net={null}
+            layers={copperLayerNames(project.stackup.copperLayers)}
+            nets={boardNets(project)}
+            onApply={(properties) =>
+              applyZone(current.zone, current.outline, properties)
+            }
+            onCancel={dismiss}
+          />
+        ) : null;
       case "unsaved":
         return (
           <UnsavedChangesDialog
@@ -782,6 +853,14 @@ export function App() {
         library={library}
         annotateTicket={annotateTicket}
         ercTicket={ercTicket}
+        drcTicket={drcTicket}
+        onAddZone={(outline, layer) =>
+          setModal({ type: "zone", zone: null, outline, layer })
+        }
+        onEditZone={(zone) =>
+          setModal({ type: "zone", zone, outline: [], layer: "" })
+        }
+        onFillZones={() => void refillZones(true)}
         ercSettingsVersion={ercSettingsVersion}
         simulationTicket={simulationTicket}
         onOpenSimulationSettings={() =>

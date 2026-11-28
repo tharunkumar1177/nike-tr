@@ -104,6 +104,15 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
     let board_outline = item(app, "board-outline", "&Board Outline...", None, false)?;
     let layer_stackup = item(app, "layer-stackup", "&Layer Stackup...", None, false)?;
     let design_rules = item(app, "design-rules", "&Design Rules...", None, false)?;
+    let rules_checker = item(
+        app,
+        "design-rules-checker",
+        "Design Rules C&hecker",
+        None,
+        false,
+    )?;
+    let fill_zones = item(app, "fill-zones", "&Fill All Zones", None, false)?;
+    let unfill_zones = item(app, "unfill-zones", "U&nfill All Zones", None, false)?;
     let annotate_schematic = item(
         app,
         "annotate-schematic",
@@ -166,6 +175,9 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         .item(&board_outline)
         .item(&layer_stackup)
         .item(&design_rules)
+        .item(&rules_checker)
+        .item(&fill_zones)
+        .item(&unfill_zones)
         .separator()
         .item(&annotate_schematic)
         .item(&electrical_rules)
@@ -197,6 +209,9 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
             board_outline,
             layer_stackup,
             design_rules,
+            rules_checker,
+            fill_zones,
+            unfill_zones,
             annotate_schematic,
             electrical_rules,
             erc_severities,

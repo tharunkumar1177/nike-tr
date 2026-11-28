@@ -11,6 +11,7 @@ use uuid::Uuid;
 use crate::board::{BoardGraphic, OutlineShape, copper_names};
 use crate::board_update::{self, BoardUpdateOptions, UPDATE_BOARD_LABEL};
 use crate::design_rules::DesignRules;
+use crate::drc::{self, DrcViolation};
 use crate::erc::{RuleSeverities, Violation};
 use crate::error::CoreError;
 use crate::footprint::{Footprint, flip_node, footprint_uuid, rotate_node};
@@ -22,13 +23,14 @@ use crate::manifest::{AnalysisSettings, MAX_GRID, MIN_GRID};
 use crate::outline;
 use crate::project::Project;
 use crate::project_file::ProjectFile;
-use crate::route::{self, RouteRequest, Track, Via};
+use crate::route::{self, RouteRequest, Track, Via, Zone, ZoneFill, ZoneSettings};
 use crate::sexpr::SExpr;
 use crate::symbol::unit_count;
 use crate::units::{Angle, Nm, Point};
 use crate::wiring::{
     self, ChangedItem, Label, LabelKind, NoConnect, Wire, WiringPlan, WiringRequest, node_uuid,
 };
+use crate::zone_fill;
 
 pub const MAX_FIELD_CHARS: usize = 256;
 /// The most points one drawn wire can have.
@@ -46,6 +48,11 @@ pub const EDIT_STACKUP_LABEL: &str = "Edit Stackup";
 pub const DESIGN_RULES_LABEL: &str = "Edit Design Rules";
 pub const ROUTE_LABEL: &str = "Route Track";
 pub const DELETE_ROUTES_LABEL: &str = "Delete Track";
+pub const DELETE_ZONE_LABEL: &str = "Delete Zone";
+pub const ADD_ZONE_LABEL: &str = "Add Zone";
+pub const EDIT_ZONE_LABEL: &str = "Edit Zone";
+pub const FILL_ZONES_LABEL: &str = "Fill All Zones";
+pub const UNFILL_ZONES_LABEL: &str = "Unfill All Zones";
 /// The longest field value, such as a datasheet URL.
 pub const MAX_FIELD_VALUE_CHARS: usize = 4096;
 
@@ -1293,7 +1300,8 @@ impl Session {
         }))
     }
 
-    /// Removes the tracks and vias in `uuids` as one undo step. Fails when one is missing.
+    /// Removes the tracks, vias, and zones in `uuids` as one undo step. Fails when one is
+    /// missing.
     pub fn delete_routes(&mut self, uuids: &[Uuid]) -> Result<Changes, CoreError> {
         let uuids = dedupe(uuids);
         if uuids.is_empty() {
@@ -1310,14 +1318,119 @@ impl Session {
             .collect();
         if removed.len() != uuids.len() {
             return Err(CoreError::InvalidEdit(
-                "A track or via to delete is no longer on the board.".to_owned(),
+                "A track, via, or zone to delete is no longer on the board.".to_owned(),
             ));
         }
+        let only_zones = removed.iter().all(|(_, node)| node.head() == Some("zone"));
+        let label = if only_zones {
+            DELETE_ZONE_LABEL
+        } else {
+            DELETE_ROUTES_LABEL
+        };
         Ok(self.execute(Command::EditBoard {
-            label: DELETE_ROUTES_LABEL.to_owned(),
+            label: label.to_owned(),
             removed,
             inserted: Vec::new(),
         }))
+    }
+
+    /// Adds an unfilled zone with `settings` inside `outline` as one undo step. The zone
+    /// gets its UUID from `fresh`. Fails when the outline isn't one simple polygon or the
+    /// settings don't pass [`ZoneSettings::check`].
+    pub fn add_zone(
+        &mut self,
+        settings: &ZoneSettings,
+        outline: &[Point],
+        fresh: &mut impl FnMut() -> Uuid,
+    ) -> Result<Changes, CoreError> {
+        let corners = outline::validate_shape(outline, "zone outline");
+        let corners = corners.map_err(CoreError::InvalidEdit)?;
+        let board = self.project.board();
+        settings.check(board).map_err(CoreError::InvalidEdit)?;
+        let node = route::zone_node(settings, &corners, fresh());
+        let index = board.zone_insert_index();
+        Ok(self.execute(Command::EditBoard {
+            label: ADD_ZONE_LABEL.to_owned(),
+            removed: Vec::new(),
+            inserted: vec![(index, node)],
+        }))
+    }
+
+    /// Gives the zone `uuid` new `settings` as one undo step and drops its fill, which no
+    /// longer matches them. Settings equal to the zone's own record nothing. Fails when the
+    /// zone is missing or the settings don't pass [`ZoneSettings::check`].
+    pub fn edit_zone(
+        &mut self,
+        uuid: Uuid,
+        settings: &ZoneSettings,
+    ) -> Result<Changes, CoreError> {
+        let board = self.project.board();
+        settings.check(board).map_err(CoreError::InvalidEdit)?;
+        let found = board
+            .items()
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.head() == Some("zone") && node_uuid(node) == Some(uuid));
+        let (position, node) = found.ok_or_else(missing_zone)?;
+        let zone = Zone::read(node).ok_or_else(missing_zone)?;
+        if zone.settings() == *settings {
+            return Ok(Changes::default());
+        }
+        let next = route::edited_zone_node(node, settings).ok_or_else(missing_zone)?;
+        let removed = vec![(position + 1, node.clone())];
+        Ok(self.execute(Command::EditBoard {
+            label: EDIT_ZONE_LABEL.to_owned(),
+            removed,
+            inserted: vec![(position + 1, next)],
+        }))
+    }
+
+    /// Fills every copper zone with [`zone_fill::fill_zones`] as one undo step. Zones whose
+    /// fill is already current are left alone, and nothing is recorded when all are.
+    pub fn fill_zones(&mut self) -> Changes {
+        let rules = self.design_rules();
+        let filled = zone_fill::fill_zones(self.project.board(), &rules);
+        let fills: HashMap<Uuid, Vec<ZoneFill>> = filled.into_iter().collect();
+        self.replace_zones(FILL_ZONES_LABEL, |node| {
+            let fill = node_uuid(node).and_then(|uuid| fills.get(&uuid))?;
+            Some(route::filled_zone_node(node, fill))
+        })
+    }
+
+    /// Removes the fill of every zone as one undo step. Nothing is recorded when no zone is
+    /// filled.
+    pub fn unfill_zones(&mut self) -> Changes {
+        self.replace_zones(UNFILL_ZONES_LABEL, unfilled_zone)
+    }
+
+    /// Replaces each zone node with what `edit` makes of it, as one undo step named
+    /// `label`, skipping zones it returns `None` or an equal node for.
+    fn replace_zones(&mut self, label: &str, edit: impl Fn(&SExpr) -> Option<SExpr>) -> Changes {
+        let mut removed = Vec::new();
+        let mut inserted = Vec::new();
+        for (position, node) in self.project.board().items().iter().enumerate() {
+            if node.head() != Some("zone") {
+                continue;
+            }
+            let Some(next) = edit(node).filter(|next| next != node) else {
+                continue;
+            };
+            removed.push((position + 1, node.clone()));
+            inserted.push((position + 1, next));
+        }
+        if removed.is_empty() {
+            return Changes::default();
+        }
+        self.execute(Command::EditBoard {
+            label: label.to_owned(),
+            removed,
+            inserted,
+        })
+    }
+
+    /// Checks the board against its design rules with [`drc::check_board`].
+    pub fn drc(&self) -> Vec<DrcViolation> {
+        drc::check_board(self.project.board(), &self.design_rules())
     }
 
     /// Updates the board from the schematic as one undo step, carrying out the plan
@@ -1586,13 +1699,24 @@ fn is_edge_cut(node: &SExpr) -> bool {
         && child_text(node, "layer") == Some("Edge.Cuts")
 }
 
-/// The UUID of a top-level track or via node.
+/// The UUID of a top-level track, via, or zone node.
 fn route_uuid(node: &SExpr) -> Option<Uuid> {
     match node.head() {
         Some("segment") => Track::read(node).map(|track| track.uuid),
         Some("via") => Via::read(node).map(|via| via.uuid),
+        Some("zone") => node_uuid(node),
         _ => None,
     }
+}
+
+/// The zone `node` without its fill.
+fn unfilled_zone(node: &SExpr) -> Option<SExpr> {
+    Some(route::filled_zone_node(node, &[]))
+}
+
+/// The error for a zone the board doesn't have.
+fn missing_zone() -> CoreError {
+    CoreError::InvalidEdit("The zone is no longer on the board.".to_owned())
 }
 
 /// The error for a selection naming a footprint the board doesn't have.

@@ -7,6 +7,7 @@ import type { AppInfo } from "./bindings/AppInfo";
 import type { BoardDesignRules } from "./bindings/BoardDesignRules";
 import type { BoardUpdateReview } from "./bindings/BoardUpdateReview";
 import type { BoardUpdateSettings } from "./bindings/BoardUpdateSettings";
+import type { DrcViolation } from "./bindings/DrcViolation";
 import type { ErcRuleSetting } from "./bindings/ErcRuleSetting";
 import type { ErcRuleSeverity } from "./bindings/ErcRuleSeverity";
 import type { ErcViolation } from "./bindings/ErcViolation";
@@ -30,6 +31,7 @@ import type { TraceReadout } from "./bindings/TraceReadout";
 import type { TrackRoute } from "./bindings/TrackRoute";
 import type { WaveformPoint } from "./bindings/WaveformPoint";
 import type { Xy } from "./bindings/Xy";
+import type { ZoneProperties } from "./bindings/ZoneProperties";
 
 export const DOCUMENT_CHANGED_EVENT = "document-changed";
 export const MENU_EVENT = "menu-action";
@@ -309,9 +311,34 @@ export function routeTrack(route: TrackRoute): Promise<void> {
   return invoke<void>("route_track", { route });
 }
 
-/** Removes the tracks and vias in `uuids` as one undo step. */
+/** Removes the tracks, vias, and zones in `uuids` as one undo step. */
 export function deleteRoutes(uuids: string[]): Promise<void> {
   return invoke<void>("delete_routes", { uuids });
+}
+
+/** Adds an unfilled zone with `zone`'s settings inside `outline` as one undo step. */
+export function addZone(zone: ZoneProperties, outline: Xy[]): Promise<void> {
+  return invoke<void>("add_zone", { zone, outline });
+}
+
+/** Gives the zone `uuid` new settings as one undo step, dropping its fill. */
+export function editZone(uuid: string, zone: ZoneProperties): Promise<void> {
+  return invoke<void>("edit_zone", { uuid, zone });
+}
+
+/** Fills every copper zone as one undo step. */
+export function fillZones(): Promise<void> {
+  return invoke<void>("fill_zones");
+}
+
+/** Removes the fill of every zone as one undo step. */
+export function unfillZones(): Promise<void> {
+  return invoke<void>("unfill_zones");
+}
+
+/** Runs the design rules check: violations sorted by rule. */
+export function runDrc(): Promise<DrcViolation[]> {
+  return invoke<DrcViolation[]>("run_drc");
 }
 
 export function listRecentProjects(): Promise<RecentProject[]> {

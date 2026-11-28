@@ -13,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { BoardPad } from "./bindings/BoardPad";
 import type { BoardUpdateReview } from "./bindings/BoardUpdateReview";
+import type { BoardZone } from "./bindings/BoardZone";
 import type { DocumentDiff } from "./bindings/DocumentDiff";
+import type { DrcViolation } from "./bindings/DrcViolation";
 import type { ErcRuleSetting } from "./bindings/ErcRuleSetting";
 import type { ErcRuleSeverity } from "./bindings/ErcRuleSeverity";
 import type { ErcViolation } from "./bindings/ErcViolation";
@@ -2158,6 +2160,225 @@ describe("Board view", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Layers" }));
     expect(screen.queryByRole("complementary", { name: "Layers" })).toBeNull();
+  });
+
+  /** The settings a new zone on F.Cu gets, for `net`. */
+  function zoneSettings(net: string | null, priority = 0) {
+    return {
+      net,
+      name: null,
+      layer: "F.Cu",
+      priority,
+      connection: "thermal",
+      clearanceNm: 500_000,
+      minThicknessNm: 250_000,
+      thermalGapNm: 500_000,
+      thermalSpokeNm: 500_000,
+      keepout: false,
+    };
+  }
+
+  it("draws a zone outline and adds the zone from its dialog", async () => {
+    const { calls, canvas, viewport } = await openBoard(
+      { add_zone: () => null },
+      twoResistorBoard(),
+    );
+    const routeButton = screen.getByRole("button", { name: "Route track" });
+    const zoneButton = screen.getByRole("button", { name: "Add zone" });
+
+    fireEvent.keyDown(canvas, { key: "x" });
+    fireEvent.keyDown(canvas, { key: "z" });
+    expect(zoneButton.getAttribute("aria-pressed")).toBe("true");
+    expect(routeButton.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByText("Click: First corner. Esc: Exit")).toBeTruthy();
+
+    const outline: Xy[] = [
+      [12_700_000, 12_700_000],
+      [38_100_000, 12_700_000],
+      [38_100_000, 27_940_000],
+    ];
+    clickAt(canvas, viewport, outline[0]!);
+    expect(await screen.findByText("Zone started")).toBeTruthy();
+    clickAt(canvas, viewport, outline[1]!);
+    fireEvent.keyDown(canvas, { key: "Enter" });
+    expect(
+      await screen.findByText("A zone needs at least 3 corners."),
+    ).toBeTruthy();
+    clickAt(canvas, viewport, outline[2]!);
+    clickAt(canvas, viewport, outline[0]!);
+
+    const dialog = await screen.findByRole("dialog", { name: "Add Zone" });
+    const net = within(dialog).getByRole("combobox", { name: "Net" });
+    fireEvent.change(net, { target: { value: "/OUT" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+
+    expect(await screen.findByText("Zone added.")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(argsOf(calls, "add_zone")).toEqual([
+      { zone: zoneSettings("/OUT"), outline },
+    ]);
+  });
+
+  it("edits, fills, unfills, and deletes a zone", async () => {
+    const zone: BoardZone = {
+      uuid: "zone-1",
+      net: "GND",
+      name: null,
+      layers: ["F.Cu"],
+      outline: [
+        [10_000_000, 10_000_000],
+        [40_000_000, 10_000_000],
+        [40_000_000, 30_000_000],
+        [10_000_000, 30_000_000],
+      ],
+      priority: 0,
+      connection: "thermal",
+      clearanceNm: 500_000,
+      minThicknessNm: 250_000,
+      thermalGapNm: 500_000,
+      thermalSpokeNm: 500_000,
+      keepout: false,
+      fills: [],
+    };
+    const snapshot = projectSnapshot({
+      footprints: [resistorFootprint()],
+      zones: [zone],
+    });
+    const { calls, canvas, viewport } = await openBoard(
+      {
+        edit_zone: () => null,
+        fill_zones: () => null,
+        unfill_zones: () => null,
+        delete_routes: () => null,
+      },
+      snapshot,
+    );
+    expect(screen.getByText("GND zone on F.Cu, priority 0")).toBeTruthy();
+
+    clickAt(canvas, viewport, [35_000_000, 25_000_000]);
+    expect(
+      await screen.findByText("GND zone on F.Cu, priority 0 selected"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Zone selected. E: Edit. Del: Remove. Esc: Deselect"),
+    ).toBeTruthy();
+
+    fireEvent.keyDown(canvas, { key: "e" });
+    const dialog = await screen.findByRole("dialog", {
+      name: "Zone Properties",
+    });
+    const apply = within(dialog).getByRole("button", { name: "Apply" });
+    expect((apply as HTMLButtonElement).disabled).toBe(true);
+    const priority = within(dialog).getByRole("textbox", { name: "Priority" });
+    fireEvent.change(priority, { target: { value: "2" } });
+    fireEvent.click(apply);
+    expect(await screen.findByText("Zone updated.")).toBeTruthy();
+    expect(argsOf(calls, "edit_zone")).toEqual([
+      { uuid: "zone-1", zone: zoneSettings("GND", 2) },
+    ]);
+
+    fireEvent.keyDown(canvas, { key: "b" });
+    expect(await screen.findByText("Zones filled")).toBeTruthy();
+    await emitFromCore("menu-action", "unfill-zones");
+    expect(await screen.findByText("Zone fills removed.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Fill All Zones" }));
+    expect(await screen.findByText("Zones filled.")).toBeTruthy();
+    expect(argsOf(calls, "fill_zones")).toHaveLength(2);
+    expect(argsOf(calls, "unfill_zones")).toHaveLength(1);
+
+    fireEvent.keyDown(canvas, { key: "Delete" });
+    expect(await screen.findByText("Zone deleted")).toBeTruthy();
+    expect(argsOf(calls, "delete_routes")).toEqual([{ uuids: ["zone-1"] }]);
+  });
+
+  it("runs DRC from the Tools menu and re-checks after an edit", async () => {
+    const snapshot = twoResistorBoard();
+    const violations: DrcViolation[] = [
+      {
+        id: "clearance:track-1|footprint-2:1",
+        rule: "clearance",
+        severity: "error",
+        message:
+          "Clearance 0.1 mm between Pad R2-1 (/OUT) and Track on F.Cu (GND); needs 0.2 mm",
+        position: [25_000_000, 21_000_000],
+        layer: "F.Cu",
+        uuids: ["track-1", "footprint-2"],
+      },
+      {
+        id: "unconnected:footprint-1:2|footprint-2:1",
+        rule: "unconnected",
+        severity: "warning",
+        message: "Unconnected Pad R1-2 (/OUT) and Pad R2-1 (/OUT)",
+        position: [25_000_000, 20_000_000],
+        layer: null,
+        uuids: ["footprint-1", "footprint-2"],
+      },
+    ];
+    const { calls, canvas, viewport } = await openBoard(
+      { run_drc: () => violations },
+      snapshot,
+    );
+
+    await emitFromCore("menu-action", "design-rules-checker");
+    const panel = await screen.findByRole("region", {
+      name: "Design Rules Checker",
+    });
+    const toggle = screen.getByRole("button", { name: "Design Rules Checker" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(within(panel).getByRole("button", { name: "Run DRC" }));
+
+    const list = await within(panel).findByRole("listbox", {
+      name: "Violations",
+    });
+    expect(
+      await screen.findByText("DRC complete: 1 error, 1 warning"),
+    ).toBeTruthy();
+    const options = within(list).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      `${violations[0]!.message}F.Cu`,
+      `${violations[1]!.message}Board`,
+    ]);
+    const selected = () =>
+      options.map((option) => option.getAttribute("aria-selected"));
+
+    clickAt(canvas, viewport, [25_000_000, 21_000_000]);
+    expect(selected()).toEqual(["true", "false"]);
+    fireEvent.click(options[1]!);
+    expect(selected()).toEqual(["false", "true"]);
+    expect(argsOf(calls, "run_drc")).toHaveLength(1);
+
+    await emitFromCore("document-changed", {
+      baseRevision: snapshot.revision,
+      revision: snapshot.revision + 1,
+      titleBlock: null,
+      gridSizeNm: null,
+      definitions: null,
+      instances: null,
+      wires: null,
+      junctions: null,
+      labels: null,
+      noConnects: null,
+      ercSettings: false,
+      simulationSettingsChanged: false,
+      footprints: null,
+      boardOutline: null,
+      stackup: null,
+      ratsnest: null,
+      tracks: null,
+      vias: null,
+      zones: null,
+      designRules: null,
+      history: { ...snapshot.history, dirty: true },
+    });
+    await waitFor(() => expect(argsOf(calls, "run_drc")).toHaveLength(2));
+    await waitFor(() =>
+      expect(within(panel).queryByText("Out of date")).toBeNull(),
+    );
+
+    fireEvent.click(toggle);
+    expect(
+      screen.queryByRole("region", { name: "Design Rules Checker" }),
+    ).toBeNull();
   });
 });
 
