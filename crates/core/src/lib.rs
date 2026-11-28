@@ -44,7 +44,7 @@ pub use kicad::{
 };
 pub use manifest::{AcSweep, AnalysisSettings};
 pub use netlist::{Net, NetNode, netlist};
-pub use project::{Project, validate_name, write_atomic};
+pub use project::{Project, validate_name, write_atomic, write_atomic_bytes};
 pub use project_file::ProjectFile;
 pub use ratsnest::{Ratsnest, RatsnestLine};
 pub use route::{

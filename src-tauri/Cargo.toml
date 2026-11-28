@@ -27,6 +27,7 @@ tauri-plugin-dialog = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tron-core = { workspace = true }
+tron-fab = { workspace = true }
 tron-library = { workspace = true }
 tron-sim = { workspace = true }
 ts-rs = { workspace = true, features = ["uuid-impl"] }

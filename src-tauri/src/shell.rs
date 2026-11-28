@@ -67,6 +67,13 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         None,
         false,
     )?;
+    let fabrication = item(
+        app,
+        "fabrication-outputs",
+        "&Fabrication Outputs...",
+        None,
+        false,
+    )?;
     let close_project = item(
         app,
         "close-project",
@@ -154,6 +161,8 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         .separator()
         .item(&properties)
         .separator()
+        .item(&fabrication)
+        .separator()
         .item(&close_project)
         .item(&exit)
         .build()?;
@@ -199,6 +208,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
             save,
             save_as,
             properties,
+            fabrication,
             close_project,
             zoom_in,
             zoom_out,

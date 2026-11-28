@@ -1453,6 +1453,17 @@ button.sim-row:focus-visible {
   color: var(--color-text-warning);
 }
 
+.fabrication__layers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1) var(--space-3);
+}
+
+.fabrication__files {
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
 .vertex-grid {
   display: grid;
   grid-template-columns: 2rem 1fr 1fr 2rem;

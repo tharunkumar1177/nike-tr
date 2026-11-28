@@ -322,6 +322,11 @@ impl Project {
 /// Writes `contents` to a temporary file next to `path`, flushes it to disk,
 /// then renames it over `path`.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
+    write_atomic_bytes(path, contents.as_bytes())
+}
+
+/// Writes `contents` like [`write_atomic`], for files that aren't text, such as archives.
+pub fn write_atomic_bytes(path: &Path, contents: &[u8]) -> Result<(), CoreError> {
     let (Some(dir), Some(file_name)) = (path.parent(), path.file_name()) else {
         return Err(CoreError::io(
             path,
@@ -340,9 +345,9 @@ pub fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
     })
 }
 
-fn write_then_rename(temp: &Path, path: &Path, contents: &str) -> io::Result<()> {
+fn write_then_rename(temp: &Path, path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut file = File::create(temp)?;
-    file.write_all(contents.as_bytes())?;
+    file.write_all(contents)?;
     file.sync_all()?;
     drop(file);
     fs::rename(temp, path)

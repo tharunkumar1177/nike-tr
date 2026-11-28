@@ -232,50 +232,85 @@ impl OutlineShape {
     }
 }
 
-/// A top-level `gr_line`, `gr_arc`, `gr_rect`, `gr_circle`, or `gr_poly` on `Edge.Cuts`.
+/// A `gr_line`, `gr_arc`, `gr_rect`, `gr_circle`, or `gr_poly` on one layer, or the same
+/// `fp_` graphic of a footprint placed on the board.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoardGraphic {
     pub uuid: Option<Uuid>,
     pub shape: OutlineShape,
     /// The stroke width; zero when the file gives none.
     pub width: Nm,
+    /// Whether a closed shape is filled, from `(fill solid)` or the older `(fill yes)`.
+    pub filled: bool,
 }
 
 impl BoardGraphic {
-    /// Reads an `Edge.Cuts` graphic. Graphics on other layers, and the pre-KiCad 6 arc form
-    /// without a `(mid ...)` point, are not typed.
-    fn read(node: &SExpr) -> Option<BoardGraphic> {
-        if child_text(node, "layer") != Some("Edge.Cuts") {
+    /// Reads a top-level `gr_` graphic on `layer`. Graphics on other layers, and the
+    /// pre-KiCad 6 arc form without a `(mid ...)` point, are not typed.
+    fn read(node: &SExpr, layer: &str) -> Option<BoardGraphic> {
+        let kind = node.head()?.strip_prefix("gr_")?;
+        BoardGraphic::read_kind(node, kind, layer, |placed| placed)
+    }
+
+    /// Reads the graphic `node` of `kind`, such as `line`, on `layer`, with every point
+    /// passed through `place`. A rectangle that `place` turns becomes a polygon.
+    fn read_kind(
+        node: &SExpr,
+        kind: &str,
+        layer: &str,
+        place: impl Fn(Point) -> Point,
+    ) -> Option<BoardGraphic> {
+        if child_text(node, "layer") != Some(layer) {
             return None;
         }
-        let at = |head: &str| point(node.child(head)?).ok();
-        let shape = match node.head()? {
-            "gr_line" => OutlineShape::Line {
+        let at = |head: &str| point(node.child(head)?).ok().map(&place);
+        let shape = match kind {
+            "line" => OutlineShape::Line {
                 start: at("start")?,
                 end: at("end")?,
             },
-            "gr_arc" => OutlineShape::Arc {
+            "arc" => OutlineShape::Arc {
                 start: at("start")?,
                 mid: at("mid")?,
                 end: at("end")?,
             },
-            "gr_rect" => OutlineShape::Rect {
-                start: at("start")?,
-                end: at("end")?,
-            },
-            "gr_circle" => OutlineShape::Circle {
+            "rect" => {
+                let start = point(node.child("start")?).ok()?;
+                let end = point(node.child("end")?).ok()?;
+                let corners = [
+                    start,
+                    Point::new(end.x, start.y),
+                    end,
+                    Point::new(start.x, end.y),
+                ];
+                let placed = corners.map(&place);
+                let square = placed[0].y == placed[1].y || placed[0].x == placed[1].x;
+                if square {
+                    OutlineShape::Rect {
+                        start: placed[0],
+                        end: placed[2],
+                    }
+                } else {
+                    OutlineShape::Polygon {
+                        points: placed.to_vec(),
+                    }
+                }
+            }
+            "circle" => OutlineShape::Circle {
                 center: at("center")?,
                 end: at("end")?,
             },
-            "gr_poly" => OutlineShape::Polygon {
-                points: points(node).ok()?,
+            "poly" => OutlineShape::Polygon {
+                points: points(node).ok()?.into_iter().map(&place).collect(),
             },
             _ => return None,
         };
+        let filled = matches!(child_text(node, "fill"), Some("solid" | "yes"));
         Some(BoardGraphic {
             uuid: child_text(node, "uuid").and_then(|text| Uuid::parse_str(text).ok()),
             shape,
             width: stroke_width(node).ok()?.unwrap_or(Nm::ZERO),
+            filled,
         })
     }
 }
@@ -359,11 +394,32 @@ impl Board {
 
     /// Every readable top-level graphic on `Edge.Cuts`, in file order.
     pub fn edge_cuts(&self) -> Vec<BoardGraphic> {
+        self.graphics_on("Edge.Cuts")
+    }
+
+    /// Every readable top-level graphic on `layer`, in file order.
+    pub fn graphics_on(&self, layer: &str) -> Vec<BoardGraphic> {
         self.root
             .args()
             .iter()
-            .filter_map(BoardGraphic::read)
+            .filter_map(|node| BoardGraphic::read(node, layer))
             .collect()
+    }
+
+    /// Every readable `fp_` graphic on `layer` of every readable footprint, in file order,
+    /// with its points turned and moved onto the board like the footprint's pads.
+    pub fn footprint_graphics(&self, layer: &str) -> Vec<BoardGraphic> {
+        let mut graphics = Vec::new();
+        for (footprint, node) in self.footprint_nodes() {
+            for child in node.args() {
+                let Some(kind) = child.head().and_then(|head| head.strip_prefix("fp_")) else {
+                    continue;
+                };
+                let place = |offset: Point| footprint.board_point(offset);
+                graphics.extend(BoardGraphic::read_kind(child, kind, layer, place));
+            }
+        }
+        graphics
     }
 
     /// Every readable entry of the `(layers)` table, in file order.
@@ -1057,6 +1113,39 @@ mod tests {
         assert_eq!(outline[1].width, Nm(100_000));
         assert!(matches!(outline[2].shape, OutlineShape::Circle { .. }));
         assert_eq!(outline[3].shape.points().len(), 3);
+        assert!(!outline[3].filled);
+    }
+
+    #[test]
+    fn graphics_on_any_layer_and_footprint_graphics_read_on_the_board() {
+        let source = r#"(kicad_pcb (version 20260206)
+            (gr_poly (pts (xy 0 0) (xy 1 0) (xy 1 1)) (fill solid) (layer "F.SilkS"))
+            (gr_line (start 0 0) (end 10 0) (layer "Edge.Cuts"))
+            (footprint "R" (layer "F.Cu") (uuid "00000000-0000-4000-8000-000000000001")
+                (at 10 20 90)
+                (fp_line (start -1 0) (end 1 0) (stroke (width 0.12)) (layer "F.SilkS"))
+                (fp_rect (start -1 -0.5) (end 1 0.5) (layer "F.SilkS"))
+                (fp_text user "x" (at 0 0) (layer "F.SilkS"))
+                (fp_line (start 0 0) (end 0 1) (layer "F.Fab"))))"#;
+        let board = Board::parse(source).unwrap();
+        let silk = board.graphics_on("F.SilkS");
+        assert_eq!(silk.len(), 1);
+        assert!(silk[0].filled);
+        let placed = board.footprint_graphics("F.SilkS");
+        assert_eq!(placed.len(), 2);
+        let mm = |x: i64, y: i64| Point::new(Nm(x * 1_000_000), Nm(y * 1_000_000));
+        assert_eq!(
+            placed[0].shape,
+            OutlineShape::Line {
+                start: mm(10, 21),
+                end: mm(10, 19),
+            }
+        );
+        assert_eq!(placed[0].width, Nm(120_000));
+        let corner = Point::new(Nm(9_500_000), Nm(21_000_000));
+        assert_eq!(placed[1].shape.points()[0], corner);
+        assert!(matches!(placed[1].shape, OutlineShape::Rect { .. }));
+        assert!(board.footprint_graphics("Edge.Cuts").is_empty());
     }
 
     #[test]

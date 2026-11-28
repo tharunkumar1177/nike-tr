@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/library", "crates/sim", "src-tauri"]
+members = ["crates/core", "crates/fab", "crates/library", "crates/sim", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -10,6 +10,8 @@ publish = false
 
 [workspace.dependencies]
 flate2 = "1.1.10"
+gerber-parser = "0.5.0"
+gerber-types = "0.7.0"
 i_overlay = "9.2.1"
 libloading = "0.8.9"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "stream"] }
@@ -27,6 +29,8 @@ tokio = { version = "1.53.2", features = ["fs", "io-util", "macros", "rt", "sync
 tokio-util = { version = "0.7.19", default-features = false }
 ts-rs = "12.0.1"
 uuid = "1.28.0"
+zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tron-core = { path = "crates/core" }
+tron-fab = { path = "crates/fab" }
 tron-library = { path = "crates/library" }
 tron-sim = { path = "crates/sim" }

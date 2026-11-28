@@ -11,6 +11,9 @@ import type { DrcViolation } from "./bindings/DrcViolation";
 import type { ErcRuleSetting } from "./bindings/ErcRuleSetting";
 import type { ErcRuleSeverity } from "./bindings/ErcRuleSeverity";
 import type { ErcViolation } from "./bindings/ErcViolation";
+import type { FabricationReadiness } from "./bindings/FabricationReadiness";
+import type { FabricationReport } from "./bindings/FabricationReport";
+import type { FabricationSettings } from "./bindings/FabricationSettings";
 import type { FootprintTransform } from "./bindings/FootprintTransform";
 import type { LabelPlacement } from "./bindings/LabelPlacement";
 import type { LibraryFootprint } from "./bindings/LibraryFootprint";
@@ -339,6 +342,23 @@ export function unfillZones(): Promise<void> {
 /** Runs the design rules check: violations sorted by rule. */
 export function runDrc(): Promise<DrcViolation[]> {
   return invoke<DrcViolation[]>("run_drc");
+}
+
+/** Runs the design rules check and reports what a board house might reject. */
+export function checkFabricationReadiness(): Promise<FabricationReadiness> {
+  return invoke<FabricationReadiness>("check_fabrication_readiness");
+}
+
+/** Writes the fabrication package of the open board into `settings.directory`. */
+export function exportFabrication(
+  settings: FabricationSettings,
+): Promise<FabricationReport> {
+  return invoke<FabricationReport>("export_fabrication", { settings });
+}
+
+/** Opens the folder `path` in the system file manager. */
+export function openFolder(path: string): Promise<void> {
+  return invoke<void>("open_folder", { path });
 }
 
 export function listRecentProjects(): Promise<RecentProject[]> {

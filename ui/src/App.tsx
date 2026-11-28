@@ -26,6 +26,7 @@ import { DesignRulesDialog } from "./components/DesignRulesDialog";
 import { EditorShell } from "./components/EditorShell";
 import { ErcSeveritiesDialog } from "./components/ErcSeveritiesDialog";
 import { ErrorDialog } from "./components/ErrorDialog";
+import { FabricationDialog } from "./components/FabricationDialog";
 import { LayerStackupDialog } from "./components/LayerStackupDialog";
 import { LibraryDialog } from "./components/LibraryDialog";
 import { ProjectLocationDialog } from "./components/ProjectLocationDialog";
@@ -95,6 +96,7 @@ type ModalState =
   | { type: "boardOutline" }
   | { type: "layerStackup" }
   | { type: "designRules" }
+  | { type: "fabrication" }
   /** Adds a zone on a drawn outline, or edits `zone` when it is set. */
   | { type: "zone"; zone: BoardZone | null; outline: Xy[]; layer: string }
   | { type: "unsaved"; next: LeaveAction }
@@ -583,6 +585,9 @@ export function App() {
       case "project-properties":
         setModal({ type: "properties" });
         return;
+      case "fabrication-outputs":
+        setModal({ type: "fabrication" });
+        return;
       case "close-project":
         requestLeave({ type: "close" });
         return;
@@ -755,6 +760,15 @@ export function App() {
             rules={project.designRules}
             onApply={applyDesignRules}
             onCancel={dismiss}
+          />
+        ) : null;
+      case "fabrication":
+        return project ? (
+          <FabricationDialog
+            projectName={project.name}
+            projectDirectory={project.directory}
+            copperLayers={project.stackup.copperLayers}
+            onClose={dismiss}
           />
         ) : null;
       case "zone":
