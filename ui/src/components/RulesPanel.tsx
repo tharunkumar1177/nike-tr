@@ -208,11 +208,7 @@ export function RulesPanel<V extends RuleViolation>({
         {stale && <span className="erc-panel__badge">Out of date</span>}
         <div className="erc-panel__actions">
           {onOpenSeverities && (
-            <button
-              type="button"
-              className="button"
-              onClick={onOpenSeverities}
-            >
+            <button type="button" className="button" onClick={onOpenSeverities}>
               Rule Severities
             </button>
           )}

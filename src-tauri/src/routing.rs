@@ -476,10 +476,7 @@ mod tests {
         let properties: ZoneProperties = serde_json::from_value(payload).unwrap();
         let settings = ZoneSettings::from(properties);
         assert_eq!(settings.name, None);
-        assert_eq!(
-            settings.connection,
-            PadConnection::ThermalThroughHoleOnly
-        );
+        assert_eq!(settings.connection, PadConnection::ThermalThroughHoleOnly);
         assert!(settings.keepout);
     }
 

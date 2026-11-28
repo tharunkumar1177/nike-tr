@@ -44,7 +44,9 @@ pub fn validate_shape(points: &[Point], what: &str) -> Result<Vec<Point>, String
         return Err(format!("The {what} needs at least three corners."));
     }
     if corners.len() > MAX_OUTLINE_POINTS {
-        return Err(format!("The {what} can have at most {MAX_OUTLINE_POINTS} points."));
+        return Err(format!(
+            "The {what} can have at most {MAX_OUTLINE_POINTS} points."
+        ));
     }
     if let Some(point) = corners.iter().find(|point| !fits(**point)) {
         return Err(format!(

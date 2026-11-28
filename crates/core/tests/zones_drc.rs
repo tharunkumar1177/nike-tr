@@ -171,7 +171,7 @@ fn a_ground_zone_pours_with_thermal_reliefs_and_saves() {
 
     session.save().unwrap();
     let reopened = Project::load(&temp.path().join("bench")).unwrap();
-    assert_eq!(reopened.board().zones(), [filled.clone()]);
+    assert_eq!(reopened.board().zones(), std::slice::from_ref(&filled));
     let path = temp.path().join("bench/divider.kicad_pcb");
     let text = fs::read_to_string(path).unwrap();
     assert!(text.contains("(filled_polygon"), "{text}");
@@ -320,10 +320,7 @@ fn drc_reports_each_broken_rule() {
             DrcRule::ViaDiameter,
             "Via (GND) diameter is 0.4 mm; needs 0.5 mm",
         ),
-        (
-            DrcRule::HoleSize,
-            "Via (GND) hole is 0.1 mm; needs 0.3 mm",
-        ),
+        (DrcRule::HoleSize, "Via (GND) hole is 0.1 mm; needs 0.3 mm"),
         (
             DrcRule::AnnularRing,
             "Pad J1-1 (no net) annular ring is 0.05 mm; needs 0.1 mm",

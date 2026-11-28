@@ -78,7 +78,10 @@ impl DrcRule {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DrcItem {
     /// A pad, by its footprint and pad number.
-    Pad { footprint: Uuid, number: String },
+    Pad {
+        footprint: Uuid,
+        number: String,
+    },
     Track(Uuid),
     Via(Uuid),
     Zone(Uuid),

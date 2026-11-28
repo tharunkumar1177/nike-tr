@@ -1359,11 +1359,7 @@ impl Session {
     /// Gives the zone `uuid` new `settings` as one undo step and drops its fill, which no
     /// longer matches them. Settings equal to the zone's own record nothing. Fails when the
     /// zone is missing or the settings don't pass [`ZoneSettings::check`].
-    pub fn edit_zone(
-        &mut self,
-        uuid: Uuid,
-        settings: &ZoneSettings,
-    ) -> Result<Changes, CoreError> {
+    pub fn edit_zone(&mut self, uuid: Uuid, settings: &ZoneSettings) -> Result<Changes, CoreError> {
         let board = self.project.board();
         settings.check(board).map_err(CoreError::InvalidEdit)?;
         let found = board
