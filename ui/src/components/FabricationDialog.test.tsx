@@ -121,7 +121,9 @@ describe("FabricationDialog", () => {
     fireEvent.click(exportButton());
 
     const summary = `Wrote 2 files and amp-fab.zip to ${FOLDER}.`;
-    expect(await screen.findByText(summary)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(summary),
+    );
     expect(screen.getByText("amp-fab.zip")).toBeTruthy();
     const request = calls.find((call) => call.cmd === "export_fabrication");
     expect(request?.args).toEqual({
