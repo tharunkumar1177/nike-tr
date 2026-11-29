@@ -20,6 +20,7 @@ import type { Xy } from "./bindings/Xy";
 import type { ZoneProperties } from "./bindings/ZoneProperties";
 import { fitBoard } from "./board";
 import { copperLayerNames } from "./boardSetup";
+import { AiSettingsDialog } from "./components/AiSettingsDialog";
 import { BoardOutlineDialog } from "./components/BoardOutlineDialog";
 import { BoardUpdateDialog } from "./components/BoardUpdateDialog";
 import { DesignRulesDialog } from "./components/DesignRulesDialog";
@@ -97,6 +98,7 @@ type ModalState =
   | { type: "layerStackup" }
   | { type: "designRules" }
   | { type: "fabrication" }
+  | { type: "aiSettings" }
   /** Adds a zone on a drawn outline, or edits `zone` when it is set. */
   | { type: "zone"; zone: BoardZone | null; outline: Xy[]; layer: string }
   | { type: "unsaved"; next: LeaveAction }
@@ -131,6 +133,8 @@ export function App() {
   const [ercTicket, setErcTicket] = useState(0);
   const [drcTicket, setDrcTicket] = useState(0);
   const [simulationTicket, setSimulationTicket] = useState(0);
+  const [aiReviewTicket, setAiReviewTicket] = useState(0);
+  const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const libraryOffered = useRef(false);
   const closeLibraryDialog = useCallback(() => setLibraryDialogOpen(false), []);
 
@@ -571,6 +575,9 @@ export function App() {
       case "exit":
         requestLeave({ type: "exit" });
         return;
+      case "ai-settings":
+        setModal({ type: "aiSettings" });
+        return;
     }
     if (!project) {
       return;
@@ -653,6 +660,9 @@ export function App() {
         return;
       case "simulation-settings":
         setModal({ type: "simulationSettings" });
+        return;
+      case "design-review":
+        setAiReviewTicket((ticket) => ticket + 1);
         return;
     }
   }
@@ -771,6 +781,15 @@ export function App() {
             onClose={dismiss}
           />
         ) : null;
+      case "aiSettings":
+        return (
+          <AiSettingsDialog
+            onClose={() => {
+              setModal(null);
+              setAiSettingsVersion((version) => version + 1);
+            }}
+          />
+        );
       case "zone":
         return project ? (
           <ZoneDialog
@@ -880,6 +899,9 @@ export function App() {
         onOpenSimulationSettings={() =>
           setModal({ type: "simulationSettings" })
         }
+        aiReviewTicket={aiReviewTicket}
+        aiSettingsVersion={aiSettingsVersion}
+        onOpenAiSettings={() => setModal({ type: "aiSettings" })}
         onViewportChange={updateViewport}
         onCanvasResize={setCanvasSize}
         onUndo={() => void runHistory(undo, "Couldn't undo")}

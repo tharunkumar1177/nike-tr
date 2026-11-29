@@ -749,7 +749,10 @@ mod tests {
         let endpoint = format!("https://test.invalid/{}", Uuid::new_v4());
         assert_eq!(read_key(&endpoint).unwrap(), None);
         store_key(&endpoint, "sk-round-trip").unwrap();
-        assert_eq!(read_key(&endpoint).unwrap().as_deref(), Some("sk-round-trip"));
+        assert_eq!(
+            read_key(&endpoint).unwrap().as_deref(),
+            Some("sk-round-trip")
+        );
         delete_key(&endpoint).unwrap();
         assert_eq!(read_key(&endpoint).unwrap(), None);
         delete_key(&endpoint).unwrap();
