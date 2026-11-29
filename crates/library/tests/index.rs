@@ -308,10 +308,26 @@ fn base_symbols_keep_their_unit_names() {
 }
 
 #[test]
+fn symbols_are_found_by_library_and_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = fixture_index(dir.path());
+    let id = index.search("TL072", 1).unwrap()[0].id;
+    let by_id = index.symbol_definition(id).unwrap().unwrap();
+    let by_name = index
+        .symbol_definition_named("Amplifier_Operational", "TL072")
+        .unwrap();
+    assert_eq!(by_name, Some(by_id));
+    let wrong_library = index.symbol_definition_named("Device", "TL072");
+    assert_eq!(wrong_library.unwrap(), None);
+}
+
+#[test]
 fn unknown_symbols_have_no_definition() {
     let dir = tempfile::tempdir().unwrap();
     let index = fixture_index(dir.path());
     assert_eq!(index.symbol_definition(9_999).unwrap(), None);
+    let named = index.symbol_definition_named("Device", "R_9999");
+    assert_eq!(named.unwrap(), None);
 }
 
 #[test]

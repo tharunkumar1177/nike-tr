@@ -3,4 +3,8 @@
 /**
  * The `edit_ai_settings` argument. An empty endpoint clears it.
  */
-export type AiSettingsEdit = { endpoint: string, model: string, };
+export type AiSettingsEdit = { endpoint: string, model: string, 
+/**
+ * From 1 to 10.
+ */
+generationRetries: number, };

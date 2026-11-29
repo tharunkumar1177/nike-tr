@@ -150,6 +150,8 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         Some("CmdOrCtrl+Alt+S"),
         false,
     )?;
+    let generate_label = "&Generate Circuit...";
+    let generate_circuit = item(app, "generate-circuit", generate_label, None, false)?;
     let design_review = item(app, "design-review", "AI Design Re&view", None, false)?;
     let ai_settings = item(app, "ai-settings", "A&I Settings...", None, true)?;
 
@@ -198,6 +200,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         .item(&cancel_simulation)
         .item(&simulation_settings)
         .separator()
+        .item(&generate_circuit)
         .item(&design_review)
         .item(&ai_settings)
         .build()?;
@@ -233,6 +236,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
             run_simulation,
             cancel_simulation,
             simulation_settings,
+            generate_circuit,
             design_review,
         ],
         undo,

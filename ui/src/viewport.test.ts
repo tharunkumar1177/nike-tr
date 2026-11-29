@@ -4,6 +4,7 @@ import {
   MIN_ZOOM,
   NM_PER_MM,
   type Viewport,
+  fitToBounds,
   fitToSheet,
   formatMm,
   formatZoom,
@@ -24,6 +25,22 @@ describe("viewport", () => {
     const world = screenToWorld(base, screen.x, screen.y);
     expect(world.x).toBeCloseTo(10 * NM_PER_MM);
     expect(world.y).toBeCloseTo(5 * NM_PER_MM);
+  });
+
+  it("fits a box in the canvas, centered", () => {
+    const bounds = {
+      minX: 100 * NM_PER_MM,
+      minY: 50 * NM_PER_MM,
+      maxX: 140 * NM_PER_MM,
+      maxY: 60 * NM_PER_MM,
+    };
+    const size = { width: 400, height: 200 };
+    const fit = fitToBounds(size, bounds, 20);
+    const topLeft = worldToScreen(fit, bounds.minX, bounds.minY);
+    const bottomRight = worldToScreen(fit, bounds.maxX, bounds.maxY);
+    expect(topLeft.x).toBeCloseTo(20);
+    expect(bottomRight.x).toBeCloseTo(380);
+    expect((topLeft.y + bottomRight.y) / 2).toBeCloseTo(100);
   });
 
   it("keeps the point under the cursor fixed while zooming", () => {

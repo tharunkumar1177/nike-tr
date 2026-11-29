@@ -78,6 +78,8 @@ pub enum AppErrorKind {
     AiMalformed,
     /// The AI request was cancelled, or a newer one replaced it.
     AiCancelled,
+    /// The schematic changed after the circuit was generated, or the circuit is gone.
+    AiCandidateStale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

@@ -19,6 +19,7 @@ const SETTINGS: AiSettings = {
   model: "llama3.2",
   hasKey: false,
   consented: true,
+  generationRetries: 3,
 };
 
 const R3_LOCATION: AiLocation = {

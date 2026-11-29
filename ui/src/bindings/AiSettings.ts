@@ -15,4 +15,8 @@ hasKey: boolean,
 /**
  * Whether the user agreed to send project data to the endpoint.
  */
-consented: boolean, };
+consented: boolean, 
+/**
+ * How many attempts circuit generation makes, from 1 to 10.
+ */
+generationRetries: number, };

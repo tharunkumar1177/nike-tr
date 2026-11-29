@@ -126,6 +126,25 @@ export function fitToSheet(
   };
 }
 
+/** Fits the box `bounds`, in nanometers, in the canvas with a margin, centered. */
+export function fitToBounds(
+  size: Size,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  marginPx = 24,
+): Viewport {
+  const sheet = {
+    widthNm: Math.max(1, bounds.maxX - bounds.minX),
+    heightNm: Math.max(1, bounds.maxY - bounds.minY),
+  };
+  const fit = fitToSheet(size, sheet, marginPx);
+  const scale = pxPerNm(fit.zoom);
+  return {
+    zoom: fit.zoom,
+    originX: fit.originX - bounds.minX * scale,
+    originY: fit.originY - bounds.minY * scale,
+  };
+}
+
 /**
  * The spacing to draw grid lines at: the document grid, widened in 1-2-5
  * steps until neighbouring lines are at least `minPx` apart on screen.

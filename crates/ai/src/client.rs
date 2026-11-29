@@ -29,6 +29,8 @@ const DONE: &str = "[DONE]";
 pub enum Role {
     System,
     User,
+    /// An earlier reply of the model, sent back so it can correct it.
+    Assistant,
 }
 
 impl Role {
@@ -37,6 +39,7 @@ impl Role {
         match self {
             Role::System => "system",
             Role::User => "user",
+            Role::Assistant => "assistant",
         }
     }
 }
@@ -61,6 +64,14 @@ impl Message {
     pub fn user(content: impl Into<String>) -> Message {
         Message {
             role: Role::User,
+            content: content.into(),
+        }
+    }
+
+    /// A reply the model gave earlier in the conversation.
+    pub fn assistant(content: impl Into<String>) -> Message {
+        Message {
+            role: Role::Assistant,
             content: content.into(),
         }
     }
@@ -391,7 +402,11 @@ mod tests {
     fn request_bodies_carry_the_model_messages_and_format() {
         let request = ChatRequest {
             model: "small".to_owned(),
-            messages: vec![Message::system("Be brief."), Message::user("Hi")],
+            messages: vec![
+                Message::system("Be brief."),
+                Message::user("Hi"),
+                Message::assistant("Hello."),
+            ],
             response_format: Some(json!({ "type": "json_object" })),
         };
         let body = request.body(true);
@@ -399,6 +414,7 @@ mod tests {
         assert_eq!(body["stream"], true);
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "Hi");
+        assert_eq!(body["messages"][2]["role"], "assistant");
         assert_eq!(body["response_format"]["type"], "json_object");
         let plain = ChatRequest {
             response_format: None,

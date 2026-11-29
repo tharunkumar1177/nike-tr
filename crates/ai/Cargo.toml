@@ -1,8 +1,8 @@
-# The AI assistant: an OpenAI-compatible client, the design context it sends, and the
-# design review and explanation requests built on it.
+# The AI assistant: an OpenAI-compatible client, the design context it sends, the design
+# review and explanation requests built on it, and checked circuit generation.
 [package]
 name = "tron-ai"
-description = "AI design review and explanations for Tron projects"
+description = "AI design review, explanations, and circuit generation for Tron projects"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,6 +17,7 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tron-core = { workspace = true }
+tron-sim = { workspace = true }
 uuid = { workspace = true }
 
 [lints.rust]

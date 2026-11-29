@@ -115,6 +115,8 @@ const SELECT_DEFINITION: &str = "SELECT lib, name, extends, source FROM symbols 
 
 const SELECT_PARENT: &str = "SELECT extends, source FROM symbols WHERE lib = ?1 AND name = ?2";
 
+const SELECT_SYMBOL_ID: &str = "SELECT id FROM symbols WHERE lib = ?1 AND name = ?2";
+
 const SELECT_FOOTPRINT: &str = "
 SELECT lib, name, description, tags, pad_count, mount, preview, source
 FROM footprints
@@ -385,6 +387,21 @@ impl Index {
             extends = found.extends;
         }
         flatten(&lib, &chain).map(Some).map_err(invalid)
+    }
+
+    /// The symbol `<lib>:<name>` as a schematic embeds it, like
+    /// [`Index::symbol_definition`]. Returns `None` when the index has no such symbol.
+    pub fn symbol_definition_named(
+        &self,
+        lib: &str,
+        name: &str,
+    ) -> Result<Option<SExpr>, LibraryError> {
+        let mut select = self.conn.prepare_cached(SELECT_SYMBOL_ID)?;
+        let id = select.query_row([lib, name], |row| row.get::<_, i64>(0));
+        match id.optional()? {
+            Some(id) => self.symbol_definition(id),
+            None => Ok(None),
+        }
     }
 
     pub fn footprint(&self, id: i64) -> Result<Option<FootprintRecord>, LibraryError> {

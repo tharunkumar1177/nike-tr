@@ -200,7 +200,7 @@ impl ProjectSnapshot {
 
 /// The embedded symbol definitions as previews, keyed by library ID. A definition that
 /// fails to read is left out (and logged); the file itself is untouched.
-fn symbol_definitions(project: &Project) -> BTreeMap<String, SymbolPreview> {
+pub(crate) fn symbol_definitions(project: &Project) -> BTreeMap<String, SymbolPreview> {
     let schematic = project.schematic();
     let mut definitions = BTreeMap::new();
     for lib_id in schematic.lib_symbol_ids() {
@@ -218,7 +218,7 @@ fn symbol_definitions(project: &Project) -> BTreeMap<String, SymbolPreview> {
 }
 
 /// Every symbol placed on the schematic, in file order.
-fn symbol_instances(project: &Project) -> Vec<SymbolInstance> {
+pub(crate) fn symbol_instances(project: &Project) -> Vec<SymbolInstance> {
     let schematic = project.schematic();
     schematic
         .symbols()
@@ -227,22 +227,26 @@ fn symbol_instances(project: &Project) -> Vec<SymbolInstance> {
         .collect()
 }
 
-fn wire_segments(project: &Project) -> Vec<WireSegment> {
+/// Every wire on the schematic, in file order.
+pub(crate) fn wire_segments(project: &Project) -> Vec<WireSegment> {
     let wires = project.schematic().wires();
     wires.iter().map(WireSegment::from).collect()
 }
 
-fn junction_dots(project: &Project) -> Vec<JunctionDot> {
+/// Every junction dot on the schematic, in file order.
+pub(crate) fn junction_dots(project: &Project) -> Vec<JunctionDot> {
     let junctions = project.schematic().junctions();
     junctions.iter().map(JunctionDot::from).collect()
 }
 
-fn net_labels(project: &Project) -> Vec<NetLabel> {
+/// Every net label on the schematic, in file order.
+pub(crate) fn net_labels(project: &Project) -> Vec<NetLabel> {
     let labels = project.schematic().labels();
     labels.iter().map(NetLabel::from).collect()
 }
 
-fn no_connect_flags(project: &Project) -> Vec<NoConnectFlag> {
+/// Every no-connect flag on the schematic, in file order.
+pub(crate) fn no_connect_flags(project: &Project) -> Vec<NoConnectFlag> {
     let flags = project.schematic().no_connects();
     flags.iter().map(NoConnectFlag::from).collect()
 }
@@ -799,6 +803,36 @@ impl AppState {
         let inner = self.lock();
         let session = inner.session.as_ref().ok_or_else(AppError::no_project)?;
         Ok(read(session))
+    }
+
+    /// Runs `read` on the open project and the revision it is at.
+    pub(crate) fn with_revision<R>(
+        &self,
+        read: impl FnOnce(&Session, u32) -> R,
+    ) -> Result<R, AppError> {
+        let inner = self.lock();
+        let session = inner.session.as_ref().ok_or_else(AppError::no_project)?;
+        Ok(read(session, inner.revision))
+    }
+
+    /// Runs `edit` on the open project if it is still at `base_revision`, and tells the UI
+    /// what changed. Fails with `stale()` when the document moved on.
+    pub(crate) fn edit_at(
+        &self,
+        app: &AppHandle,
+        base_revision: u32,
+        stale: impl FnOnce() -> AppError,
+        edit: impl FnOnce(&mut Session) -> Result<Changes, tron_core::CoreError>,
+    ) -> Result<(), AppError> {
+        let mut inner = self.lock();
+        if inner.revision != base_revision {
+            return Err(stale());
+        }
+        let changes = edit(inner.session_mut()?)?;
+        if changes.any() {
+            inner.publish(app, changes)?;
+        }
+        Ok(())
     }
 }
 

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AcQuantity } from "./bindings/AcQuantity";
+import type { AiCandidate } from "./bindings/AiCandidate";
 import type { AiExplanation } from "./bindings/AiExplanation";
 import type { AiReview } from "./bindings/AiReview";
 import type { AiSettings } from "./bindings/AiSettings";
@@ -455,6 +456,29 @@ export function reviewDesign(): Promise<AiReview> {
 /** Explains a result; pieces arrive as `AI_CHUNK_EVENT`s meanwhile. */
 export function explainFinding(topic: AiTopic): Promise<AiExplanation> {
   return invoke<AiExplanation>("explain_finding", { topic });
+}
+
+/** Emitted with an `AiGenerationProgress` at each step of a generation. */
+export const AI_GENERATION_EVENT = "ai-generation";
+
+/**
+ * Asks the model for the circuit `prompt` describes, retrying with each
+ * failure's log; resolves only with a circuit that passed every check. Steps
+ * arrive as `AI_GENERATION_EVENT`s meanwhile.
+ */
+export function generateCircuit(prompt: string): Promise<AiCandidate> {
+  return invoke<AiCandidate>("generate_circuit", { prompt });
+}
+
+/**
+ * Merges a generated circuit as one undo step; fails with `aiCandidateStale`
+ * when the document has moved past `baseRevision`.
+ */
+export function mergeAiCandidate(
+  candidateId: string,
+  baseRevision: number,
+): Promise<void> {
+  return invoke<void>("merge_ai_candidate", { candidateId, baseRevision });
 }
 
 /** Cancels the running AI request, which then fails with `aiCancelled`. */
