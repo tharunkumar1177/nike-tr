@@ -34,7 +34,7 @@ Tron is built as a Tauri 2 application: a Rust workspace plus a React and TypeSc
 | `src-tauri` | Rust | The application shell: IPC command handlers, windows, settings, and wiring the crates together |
 | `ui` | TypeScript, React | Rendering, input handling, panels, and dialogs. It holds no authoritative design state |
 
-Dependency direction: `ui` talks to `src-tauri` over IPC only. `src-tauri` depends on every crate. `sim`, `fab`, and `ai` depend on `core`. `ai` also depends on `sim` and `library`. `core` depends on no other Tron crate.
+Dependency direction: `ui` talks to `src-tauri` over IPC only. `src-tauri` depends on every crate. `sim`, `fab`, and `ai` depend on `core`. `ai` is intended to also depend on `sim` and `library` for circuit generation (slice 11); today it depends on `core` only. `core` depends on no other Tron crate.
 
 ## Shared contracts
 
@@ -80,6 +80,7 @@ Dependency direction: `ui` talks to `src-tauri` over IPC only. `src-tauri` depen
 - `move_footprints(uuids, dx_nm, dy_nm)` and `transform_footprints(uuids, transform)` edit footprints as one undo step each. A transform is `{ type: "rotate", steps }` (counterclockwise quarter turns) or `{ type: "flip" }`. While a footprint is dragged, the UI moves the ratsnest ends on its pads locally, and the diff after the drop carries Rust's recomputed nets.
 - `edit_board_outline(points)` replaces every `Edge.Cuts` graphic with one closed `gr_poly` (0.05 mm stroke) as one undo step. `crates/core/src/outline.rs` drops repeated corners and refuses fewer than three, more than 1024, coordinates outside KiCad's 32-bit range, a zero area, and crossing or touching edges. The UI checks the same rules before sending.
 - `edit_stackup(copper_layers)` takes an even count from 2 to 8 and rewrites `(layers)`, `setup.stackup`, and `general.thickness` in place as one undo step, using KiCad's default stackup. Copper layers that remain keep their user names and types; non-copper layers, the copper finish, and other `setup` keys are kept. Dropping an inner layer that any item still uses is refused with that layer's name, and the same count is a no-op.
+- The AI assistant's commands never edit the document. `get_ai_settings`, `edit_ai_settings(settings)`, `set_ai_key(key)`, `clear_ai_key`, and `record_ai_consent` read and change the AI settings and return `AiSettings` (the endpoint, the model, whether a key is saved, and whether the user consented to this endpoint), never the key itself. `test_ai_connection` lists the endpoint's models and sends no project data. `review_design` returns findings, each with a severity (`error`, `warning`, or `suggestion`), a summary, a detail, and the parts and nets it cites; Rust looks every citation up in the design after the reply arrives and attaches its view, position, and UUIDs, or no location when the design has no such item. `explain_finding(topic)` explains an ERC or DRC violation, named by its id and checked again on the current design, or a simulation failure, and sends the text as `ai-chunk` events while the model writes it before returning it whole. Only one AI request runs at a time: starting one cancels the one before, and `cancel_ai_request` cancels it, so it fails with `aiCancelled`.
 - Request and response types are defined in Rust and exported to TypeScript, so the two sides cannot drift.
 
 ### Connectivity and netlist
@@ -96,14 +97,17 @@ Dependency direction: `ui` talks to `src-tauri` over IPC only. `src-tauri` depen
 - All fallible operations return `AppError { kind, message, detail }`. `kind` is a stable machine-readable enum that the UI maps to user-facing copy.
 - No silent failure: every error is either shown to the user or handled with a documented fallback.
 - A simulation is checked before ngspice runs. A missing ground, a symbol with no simulation model, and a missing analysis are each their own error kind, and each names the symbol or setting involved.
+- An AI request fails with one of its own kinds: `aiNotConfigured` (no endpoint or model), `aiConsentRequired` (the detail is the endpoint awaiting consent), `aiNetwork` (unreachable, an HTTP error, or a failure mid-stream), `aiRateLimited` (the message gives the server's Retry-After), `aiAuth` (HTTP 401 or 403), `aiMalformed` (a reply that can't be read), and `aiCancelled`. A refused endpoint URL fails with `invalidEdit`, and a credential store failure with `settings`.
 - A crash or failed write leaves the last saved file intact, as the atomic write guarantees.
 - External processes and engines (ngspice, LLM calls, freerouting) run off the UI thread and can be cancelled.
 
 ### Secrets and network
 
-- LLM API keys are stored only in the operating system credential store, never in project files or logs.
+- LLM API keys are stored only in the operating system credential store, never in project files or logs. Each key is saved under the service `Tron AI` with the normalized endpoint as its user name, and error messages mask it.
 - Tron makes network calls only to the configured LLM endpoint and the library asset host, and only after a user action or consent.
-- Project content is sent to an LLM only when the user invokes an AI feature, and the UI shows which endpoint will receive it.
+- An endpoint must use HTTPS unless its host is on this computer (`localhost` or a loopback address). It may not carry credentials, a query, or a fragment, and redirects are not followed.
+- Project content is sent to an LLM only when the user invokes an AI feature, and the UI shows which endpoint will receive it. Before the first project request to an endpoint, the user consents to that endpoint; changing the endpoint asks again. The endpoint, the model, and the consented endpoints are saved in the per-user settings file.
+- What is sent is a plain-text description of the design (parts, nets, and the ERC and DRC results), capped at 64 KiB for a review and 16 KiB for an explanation, and marked as cut when it doesn't fit.
 
 ## Cross-cutting flows
 
@@ -132,6 +136,7 @@ The user describes a circuit. `ai` asks the model for circuit DSL source, compil
 - GitHub Actions is the only build authority. Lockfiles (`Cargo.lock`, `package-lock.json`) are generated in CI and committed from CI artifacts, never written by hand.
 - Dependency versions are declared explicitly and checked against crates.io and npm.
 - `core` uses `spade` for the ratsnest's Delaunay triangulation, `rstar` for the R-Tree over copper that connectivity and DRC query, and `i_overlay`'s 64-bit integer polygon booleans and offsetting for zone fill.
+- `ai` speaks the OpenAI-compatible chat completions API over the workspace's `reqwest` (rustls, streaming), and its tests run against a real HTTP server on a loopback port. `src-tauri` stores keys with `keyring` 4.2.0, which uses the Windows Credential Manager.
 - `fab` uses `zip` with deflate through `flate2`'s pure-Rust `zlib-rs` backend for the bundle. Its tests read Gerbers back with `gerber_parser`, a reader independent of Tron's writer.
 - Third-party binaries (`libngspice`, a JRE for freerouting) are downloaded in CI from pinned URLs with pinned SHA-256 checksums.
 

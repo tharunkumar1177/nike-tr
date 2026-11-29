@@ -1,3 +1,4 @@
+mod ai;
 mod board;
 mod error;
 mod fab;
@@ -15,6 +16,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(ipc::AppState::default())
         .manage(sim::SimState::default())
+        .manage(ai::AiState::default())
         .setup(|app| {
             let handle = app.handle();
             let (menu, handles) = shell::build_menu(handle)?;
@@ -106,6 +108,15 @@ pub fn run() {
             sim::measure_trace,
             sim::fetch_op_annotations,
             sim::resolve_probe,
+            ai::get_ai_settings,
+            ai::edit_ai_settings,
+            ai::set_ai_key,
+            ai::clear_ai_key,
+            ai::record_ai_consent,
+            ai::test_ai_connection,
+            ai::review_design,
+            ai::explain_finding,
+            ai::cancel_ai_request,
         ])
         .run(tauri::generate_context!())
         .expect("the Tron desktop runtime failed to start");

@@ -39,6 +39,8 @@ interface RulesPanelProps<V extends RuleViolation> {
   onSelect: (violation: V) => void;
   /** Selects the violation and shows it on the canvas. */
   onJump: (violation: V) => void;
+  /** Asks the AI assistant about a violation; the button shows when set. */
+  onExplain?: (violation: V) => void;
   onClose: () => void;
 }
 
@@ -58,6 +60,7 @@ export function RulesPanel<V extends RuleViolation>({
   onOpenSeverities,
   onSelect,
   onJump,
+  onExplain,
   onClose,
 }: RulesPanelProps<V>) {
   const idPrefix = useId();
@@ -201,12 +204,24 @@ export function RulesPanel<V extends RuleViolation>({
   }
 
   const showRun = violations !== null || error !== null;
+  const selected = list[selectedIndex];
   return (
     <section className="erc-panel" aria-label={title}>
       <header className="erc-panel__header">
         <h2 className="erc-panel__title">{title}</h2>
         {stale && <span className="erc-panel__badge">Out of date</span>}
         <div className="erc-panel__actions">
+          {onExplain && violations !== null && violations.length > 0 && (
+            <button
+              type="button"
+              className="button"
+              disabled={selected === undefined || stale || running}
+              title={selected ? undefined : "Select a violation to explain"}
+              onClick={() => selected && onExplain(selected)}
+            >
+              Explain
+            </button>
+          )}
           {onOpenSeverities && (
             <button type="button" className="button" onClick={onOpenSeverities}>
               Rule Severities

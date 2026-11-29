@@ -150,6 +150,8 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         Some("CmdOrCtrl+Alt+S"),
         false,
     )?;
+    let design_review = item(app, "design-review", "AI Design Re&view", None, false)?;
+    let ai_settings = item(app, "ai-settings", "A&I Settings...", None, true)?;
 
     let file = SubmenuBuilder::new(app, "&File")
         .item(&new_project)
@@ -195,6 +197,9 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         .item(&run_simulation)
         .item(&cancel_simulation)
         .item(&simulation_settings)
+        .separator()
+        .item(&design_review)
+        .item(&ai_settings)
         .build()?;
     let menu = MenuBuilder::new(app)
         .item(&file)
@@ -228,6 +233,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
             run_simulation,
             cancel_simulation,
             simulation_settings,
+            design_review,
         ],
         undo,
         redo,

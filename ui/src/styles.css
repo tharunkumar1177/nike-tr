@@ -572,6 +572,10 @@ body,
   color: var(--color-text-warning);
 }
 
+.erc-row__icon--suggestion {
+  color: var(--color-focus);
+}
+
 .erc-row__text {
   display: flex;
   flex-direction: column;
@@ -588,6 +592,93 @@ body,
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
+}
+
+.ai-review__findings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ai-finding {
+  cursor: default;
+}
+
+.ai-citations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.ai-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: var(--color-surface);
+  color: var(--color-text-primary);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background-color var(--duration-fast);
+}
+
+.ai-chip .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.ai-chip:hover:not(:disabled) {
+  background-color: var(--color-surface-hover);
+}
+
+.ai-chip:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.ai-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ai-endpoint {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.ai-explain__title {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-explain__error {
+  flex-wrap: wrap;
+}
+
+.ai-explain__text {
+  display: block;
+  padding: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ai-explain__text:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.ai-settings__presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
 .op-annotations {

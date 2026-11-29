@@ -21,8 +21,33 @@ pub struct Settings {
     /// Whether the user agreed to download the component library; unset until they answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_download: Option<bool>,
+    /// The AI assistant's endpoint, model, and consents. The API key is never stored here.
+    #[serde(default)]
+    pub ai: AiPreferences,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+/// The AI assistant's settings. The key lives in the system credential store instead.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiPreferences {
+    /// The normalized base URL of an OpenAI-compatible API, or empty when unset.
+    #[serde(default)]
+    pub endpoint: String,
+    #[serde(default)]
+    pub model: String,
+    /// Endpoints the user agreed to send project data to.
+    #[serde(default)]
+    pub consented_endpoints: Vec<String>,
+}
+
+impl AiPreferences {
+    /// Whether the user agreed to send project data to the current endpoint.
+    pub fn consented(&self) -> bool {
+        let endpoint = &self.endpoint;
+        !endpoint.is_empty() && self.consented_endpoints.contains(endpoint)
+    }
 }
 
 impl Settings {
@@ -127,6 +152,25 @@ mod tests {
             .insert("theme".to_owned(), Value::from("dark"));
         settings.write(&path).unwrap();
         assert_eq!(Settings::read(&path).unwrap(), settings);
+    }
+
+    #[test]
+    fn ai_preferences_round_trip_and_consent_follows_the_endpoint() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(SETTINGS_FILE);
+        let mut settings = Settings::default();
+        settings.ai.endpoint = "http://localhost:11434/v1".to_owned();
+        settings.ai.model = "llama3.2".to_owned();
+        assert!(!settings.ai.consented());
+        let endpoint = settings.ai.endpoint.clone();
+        settings.ai.consented_endpoints.push(endpoint);
+        assert!(settings.ai.consented());
+        settings.write(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"consentedEndpoints\""));
+        assert_eq!(Settings::read(&path).unwrap(), settings);
+        settings.ai.endpoint = "https://api.example.com/v1".to_owned();
+        assert!(!settings.ai.consented());
     }
 
     #[test]

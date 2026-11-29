@@ -85,6 +85,8 @@ interface SimPanelProps {
   onOpenSettings: () => void;
   /** Shows the symbol with this reference on the canvas. */
   onJumpToSymbol: (reference: string) => void;
+  /** Asks the AI assistant about a failed run; the button shows when set. */
+  onExplain?: () => void;
   onClose: () => void;
 }
 
@@ -98,6 +100,7 @@ export function SimPanel({
   onCancel,
   onOpenSettings,
   onJumpToSymbol,
+  onExplain,
   onClose,
 }: SimPanelProps) {
   const [zoom, setZoom] = useState<Zoom | null>(null);
@@ -311,6 +314,11 @@ export function SimPanel({
                 Zoom to Fit
               </button>
             </>
+          )}
+          {onExplain && run.state === "failed" && (
+            <button type="button" className="button" onClick={onExplain}>
+              Explain
+            </button>
           )}
           <button type="button" className="button" onClick={onOpenSettings}>
             Settings

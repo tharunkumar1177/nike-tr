@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { AcQuantity } from "./bindings/AcQuantity";
+import type { AiExplanation } from "./bindings/AiExplanation";
+import type { AiReview } from "./bindings/AiReview";
+import type { AiSettings } from "./bindings/AiSettings";
+import type { AiSettingsEdit } from "./bindings/AiSettingsEdit";
+import type { AiTopic } from "./bindings/AiTopic";
 import type { AnalysisSettings } from "./bindings/AnalysisSettings";
 import type { AppErrorKind } from "./bindings/AppErrorKind";
 import type { AppInfo } from "./bindings/AppInfo";
@@ -407,6 +412,54 @@ export function getLibraryFootprint(
   id: number,
 ): Promise<LibraryFootprint | null> {
   return invoke<LibraryFootprint | null>("get_library_footprint", { id });
+}
+
+/** Emitted with an `AiChunk` for each piece of an explanation as it arrives. */
+export const AI_CHUNK_EVENT = "ai-chunk";
+
+/** The AI settings, with whether a key is saved for the endpoint. */
+export function getAiSettings(): Promise<AiSettings> {
+  return invoke<AiSettings>("get_ai_settings");
+}
+
+/** Saves the endpoint and model; the endpoint comes back normalized. */
+export function editAiSettings(settings: AiSettingsEdit): Promise<AiSettings> {
+  return invoke<AiSettings>("edit_ai_settings", { settings });
+}
+
+/** Saves the API key of the saved endpoint in the system credential store. */
+export function setAiKey(key: string): Promise<AiSettings> {
+  return invoke<AiSettings>("set_ai_key", { key });
+}
+
+/** Deletes the API key of the saved endpoint. */
+export function clearAiKey(): Promise<AiSettings> {
+  return invoke<AiSettings>("clear_ai_key");
+}
+
+/** Records that the user agreed to send project data to the saved endpoint. */
+export function recordAiConsent(): Promise<AiSettings> {
+  return invoke<AiSettings>("record_ai_consent");
+}
+
+/** Lists the endpoint's models. Sends no project data. */
+export function testAiConnection(): Promise<string[]> {
+  return invoke<string[]>("test_ai_connection");
+}
+
+/** Asks the model to review the open design. */
+export function reviewDesign(): Promise<AiReview> {
+  return invoke<AiReview>("review_design");
+}
+
+/** Explains a result; pieces arrive as `AI_CHUNK_EVENT`s meanwhile. */
+export function explainFinding(topic: AiTopic): Promise<AiExplanation> {
+  return invoke<AiExplanation>("explain_finding", { topic });
+}
+
+/** Cancels the running AI request, which then fails with `aiCancelled`. */
+export function cancelAiRequest(): Promise<void> {
+  return invoke<void>("cancel_ai_request");
 }
 
 /**

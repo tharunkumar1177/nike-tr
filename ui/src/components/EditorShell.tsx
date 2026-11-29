@@ -1,9 +1,22 @@
 /**
  * The editor: the toolbar, the schematic or board canvas, the panels docked
- * beside and below it (library, layers, ERC, DRC, and simulation), and the
- * status bar. Owns the rules check results and which drawing mode is on.
+ * beside and below it (library, layers, ERC, DRC, simulation, and the AI
+ * assistant), and the status bar. Owns the rules check results, the AI
+ * requests, and which drawing mode is on.
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type ExplainState,
+  type ReviewState,
+  explainLabel,
+  requestWithConsent,
+  reviewSummary,
+  simulationTopic,
+} from "../ai";
+import type { AiChunk } from "../bindings/AiChunk";
+import type { AiLocation } from "../bindings/AiLocation";
+import type { AiSettings } from "../bindings/AiSettings";
+import type { AiTopic } from "../bindings/AiTopic";
 import type { BoardZone } from "../bindings/BoardZone";
 import type { DrcViolation } from "../bindings/DrcViolation";
 import type { ErcViolation } from "../bindings/ErcViolation";
@@ -18,11 +31,16 @@ import { BOARD_GRID_NM } from "../board";
 import { copperLayerNames } from "../boardSetup";
 import { failedAnnouncement, finishedAnnouncement } from "../convergence";
 import {
+  AI_CHUNK_EVENT,
   SIMULATION_PROGRESS_EVENT,
+  cancelAiRequest,
   cancelSimulation,
   describeIpcError,
+  explainFinding,
   fetchOpAnnotations,
+  getAiSettings,
   resolveProbe,
+  reviewDesign,
   runDrc,
   runErc,
   startSimulation,
@@ -37,6 +55,9 @@ import {
   type Viewport,
   formatZoom,
 } from "../viewport";
+import { AiConsentDialog } from "./AiConsentDialog";
+import { AiExplainPanel } from "./AiExplainPanel";
+import { AiReviewPanel } from "./AiReviewPanel";
 import { BoardCanvas } from "./BoardCanvas";
 import { LayersPanel } from "./LayersPanel";
 import { LibraryPanel } from "./LibraryPanel";
@@ -78,6 +99,15 @@ function wideWindow(): boolean {
 }
 const NO_RUN_NOTICE =
   "Simulation out of date or not found. Run a simulation to plot.";
+const REVIEW_IDLE: ReviewState = { status: "idle" };
+const REVIEW_RUNNING: ReviewState = { status: "running" };
+const REVIEW_CANCELLED: ReviewState = { status: "cancelled" };
+
+/** A pending question whether project data may go to `endpoint`. */
+interface ConsentAsk {
+  endpoint: string;
+  resolve: (allowed: boolean) => void;
+}
 
 function countOf(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -134,6 +164,11 @@ interface EditorShellProps {
   /** Counts Run Simulation menu requests; each increase starts one run. */
   simulationTicket: number;
   onOpenSimulationSettings: () => void;
+  /** Counts AI Design Review menu requests; each toggles the panel. */
+  aiReviewTicket: number;
+  /** Increases when the AI settings may have changed; the panel reloads them. */
+  aiSettingsVersion: number;
+  onOpenAiSettings: () => void;
   onViewportChange: (update: (viewport: Viewport) => Viewport) => void;
   onCanvasResize: (size: Size) => void;
   onUndo: () => void;
@@ -167,6 +202,9 @@ export function EditorShell({
   ercSettingsVersion,
   simulationTicket,
   onOpenSimulationSettings,
+  aiReviewTicket,
+  aiSettingsVersion,
+  onOpenAiSettings,
   onViewportChange,
   onCanvasResize,
   onUndo,
@@ -464,6 +502,278 @@ export function EditorShell({
     }
   };
 
+  const aiTicketRef = useRef(aiReviewTicket);
+  const aiDirectoryRef = useRef(project.directory);
+  const aiBusyRef = useRef(false);
+  const reviewRequestRef = useRef(0);
+  const explainRequestRef = useRef(0);
+  const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [review, setReview] = useState<ReviewState>(REVIEW_IDLE);
+  const [reviewAnnouncement, setReviewAnnouncement] = useState("");
+  const [explain, setExplain] = useState<ExplainState | null>(null);
+  const [explainAnnouncement, setExplainAnnouncement] = useState("");
+  const [consent, setConsent] = useState<ConsentAsk | null>(null);
+  const reviewRunning = review.status === "running";
+  const explaining = explain?.status === "streaming";
+  const reviewStale =
+    review.status === "done" && review.revision !== project.revision;
+
+  useLayoutEffect(() => {
+    aiBusyRef.current = reviewRunning || explaining;
+  });
+
+  useEffect(() => {
+    return () => {
+      // A request for a project that is no longer open has no one to show it.
+      if (aiBusyRef.current) {
+        cancelAiRequest().catch(() => undefined);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (project.directory === aiDirectoryRef.current) {
+      return;
+    }
+    aiDirectoryRef.current = project.directory;
+    reviewRequestRef.current += 1;
+    explainRequestRef.current += 1;
+    setReview(REVIEW_IDLE);
+    setExplain(null);
+  }, [project.directory]);
+
+  useEffect(() => {
+    if (!reviewOpen) {
+      return;
+    }
+    let current = true;
+    getAiSettings().then(
+      (settings) => {
+        if (current) {
+          setAiSettings(settings);
+        }
+      },
+      () => {
+        if (current) {
+          setAiSettings(null);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [reviewOpen, aiSettingsVersion]);
+
+  useEffect(() => {
+    const onChunk = ({ text }: AiChunk) =>
+      setExplain((current) =>
+        current?.status === "streaming"
+          ? { ...current, text: current.text + text }
+          : current,
+      );
+    return subscribe(AI_CHUNK_EVENT, onChunk);
+  }, []);
+
+  /** Asks whether project data may go to `endpoint`; resolves with the answer. */
+  const askConsent = (endpoint: string) => {
+    return new Promise<boolean>((resolve) => {
+      setConsent({ endpoint, resolve });
+    });
+  };
+
+  const answerConsent = (allowed: boolean) => {
+    consent?.resolve(allowed);
+    setConsent(null);
+    if (allowed) {
+      setAiSettings((settings) => settings && { ...settings, consented: true });
+    }
+  };
+
+  /** Cancels the running AI request, telling `announce` when that fails. */
+  const cancelAi = (announce: (text: string) => void) => {
+    cancelAiRequest().catch((error: unknown) =>
+      announce(`Couldn't cancel the AI request: ${describeIpcError(error)}`),
+    );
+  };
+
+  const runReview = () => {
+    const ticket = ++reviewRequestRef.current;
+    const { revision } = project;
+    setReview(REVIEW_RUNNING);
+    setReviewAnnouncement("Design review started.");
+    requestWithConsent(reviewDesign, askConsent).then(
+      (result) => {
+        if (ticket !== reviewRequestRef.current) {
+          return;
+        }
+        if (result === null) {
+          setReview(REVIEW_IDLE);
+          setReviewAnnouncement("Design review not sent.");
+          return;
+        }
+        setReview({ status: "done", review: result, revision });
+        setReviewAnnouncement(reviewSummary(result));
+      },
+      (error: unknown) => {
+        if (ticket !== reviewRequestRef.current) {
+          return;
+        }
+        const report = toErrorReport(error);
+        if (report.kind === "aiCancelled") {
+          setReview(REVIEW_CANCELLED);
+          setReviewAnnouncement("Design review cancelled.");
+        } else {
+          setReview({ status: "failed", error: report });
+          setReviewAnnouncement(`Design review failed: ${report.message}`);
+        }
+      },
+    );
+  };
+
+  const closeReview = () => {
+    if (reviewRunning) {
+      cancelAi(setReviewAnnouncement);
+    }
+    setReviewOpen(false);
+  };
+
+  const toggleReview = () => {
+    if (reviewOpen) {
+      closeReview();
+    } else {
+      setReviewOpen(true);
+    }
+  };
+
+  const toggleReviewRef = useRef(toggleReview);
+  useLayoutEffect(() => {
+    toggleReviewRef.current = toggleReview;
+  });
+
+  useEffect(() => {
+    if (aiReviewTicket === aiTicketRef.current) {
+      return;
+    }
+    aiTicketRef.current = aiReviewTicket;
+    toggleReviewRef.current();
+  }, [aiReviewTicket]);
+
+  /** Changes the explanation that is showing. */
+  const updateExplain = (change: Partial<ExplainState>) => {
+    setExplain((current) => current && { ...current, ...change });
+  };
+
+  const startExplain = (topic: AiTopic, label: string) => {
+    const ticket = ++explainRequestRef.current;
+    setExplain({
+      topic,
+      label: explainLabel(label),
+      status: "streaming",
+      text: "",
+      error: null,
+    });
+    setExplainAnnouncement("Explanation started.");
+    const request = () => explainFinding(topic);
+    requestWithConsent(request, askConsent).then(
+      (result) => {
+        if (ticket !== explainRequestRef.current) {
+          return;
+        }
+        if (result === null) {
+          updateExplain({ status: "cancelled" });
+          setExplainAnnouncement("Explanation not sent.");
+          return;
+        }
+        updateExplain({ status: "done", text: result.text });
+        setExplainAnnouncement("Explanation complete.");
+      },
+      (error: unknown) => {
+        if (ticket !== explainRequestRef.current) {
+          return;
+        }
+        const report = toErrorReport(error);
+        if (report.kind === "aiCancelled") {
+          updateExplain({ status: "cancelled" });
+          setExplainAnnouncement("Explanation stopped.");
+        } else {
+          updateExplain({ status: "failed", error: report });
+          setExplainAnnouncement(`Explanation failed: ${report.message}`);
+        }
+      },
+    );
+  };
+
+  const explainErc = (violation: ErcViolation) => {
+    startExplain({ type: "erc", id: violation.id }, violation.message);
+  };
+
+  const explainDrc = (violation: DrcViolation) => {
+    startExplain({ type: "drc", id: violation.id }, violation.message);
+  };
+
+  const explainSimulation = () => {
+    if (run.state === "failed") {
+      startExplain(simulationTopic(run.error), "Simulation failure");
+    }
+  };
+
+  const copyExplanation = () => {
+    const text = explain?.text ?? "";
+    navigator.clipboard.writeText(text).then(
+      () => setExplainAnnouncement("Explanation copied."),
+      (error: unknown) =>
+        setExplainAnnouncement(`Couldn't copy: ${describeIpcError(error)}`),
+    );
+  };
+
+  const closeExplain = () => {
+    if (explaining) {
+      cancelAi(setExplainAnnouncement);
+    }
+    explainRequestRef.current += 1;
+    setExplain(null);
+  };
+
+  /** Shows a part or net a review finding cites, on its canvas. */
+  const jumpToCitation = (location: AiLocation) => {
+    onViewChange(location.view);
+    if (location.view === "board") {
+      setBoardFocus(location.position);
+    } else {
+      setFocusRequest(location.position);
+    }
+  };
+
+  const aiPanels = (
+    <>
+      {reviewOpen && (
+        <AiReviewPanel
+          settings={aiSettings}
+          review={review}
+          stale={reviewStale}
+          announcement={reviewAnnouncement}
+          onRun={runReview}
+          onCancel={() => cancelAi(setReviewAnnouncement)}
+          onOpenSettings={onOpenAiSettings}
+          onJump={jumpToCitation}
+          onClose={closeReview}
+        />
+      )}
+      {explain && (
+        <AiExplainPanel
+          explain={explain}
+          announcement={explainAnnouncement}
+          onStop={() => cancelAi(setExplainAnnouncement)}
+          onCopy={copyExplanation}
+          onRetry={() => startExplain(explain.topic, explain.label)}
+          onOpenSettings={onOpenAiSettings}
+          onClose={closeExplain}
+        />
+      )}
+    </>
+  );
+
   const jumpToSymbol = (reference: string) => {
     const instance = project.instances.find(
       (item) => item.reference?.text === reference,
@@ -627,9 +937,11 @@ export function EditorShell({
                 onRun={runDrcCheck}
                 onSelect={(violation) => setSelectedDrcId(violation.id)}
                 onJump={jumpToDrc}
+                onExplain={explainDrc}
                 onClose={() => setDrcOpen(false)}
               />
             )}
+            {aiPanels}
           </div>
           {layersOpen && (
             <LayersPanel
@@ -710,6 +1022,7 @@ export function EditorShell({
                 onOpenSeverities={onOpenErcSeverities}
                 onSelect={(violation) => setSelectedViolation(violation.id)}
                 onJump={jumpTo}
+                onExplain={explainErc}
                 onClose={() => setErcOpen(false)}
               />
             )}
@@ -728,9 +1041,11 @@ export function EditorShell({
                 onCancel={cancelRun}
                 onOpenSettings={onOpenSimulationSettings}
                 onJumpToSymbol={jumpToSymbol}
+                onExplain={explainSimulation}
                 onClose={() => setSimOpen(false)}
               />
             )}
+            {aiPanels}
           </div>
         </main>
       )}
@@ -741,6 +1056,13 @@ export function EditorShell({
         hint={hint}
         layer={board ? shownLayer : null}
       />
+      {consent && (
+        <AiConsentDialog
+          endpoint={consent.endpoint}
+          onAllowed={() => answerConsent(true)}
+          onCancel={() => answerConsent(false)}
+        />
+      )}
     </div>
   );
 }
