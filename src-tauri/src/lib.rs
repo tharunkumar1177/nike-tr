@@ -116,6 +116,8 @@ pub fn run() {
             ai::test_ai_connection,
             ai::review_design,
             ai::explain_finding,
+            ai::generate_circuit,
+            ai::merge_ai_candidate,
             ai::cancel_ai_request,
         ])
         .run(tauri::generate_context!())

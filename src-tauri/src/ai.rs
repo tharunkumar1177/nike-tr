@@ -1,27 +1,40 @@
 //! The AI assistant as the UI sees it: its settings, the API key in the system credential
-//! store, the user's consent per endpoint, the design review, and explanations of check
-//! and simulation results. Nothing here edits the document.
+//! store, the user's consent per endpoint, the design review, explanations of check and
+//! simulation results, and circuit generation. The only edit made here is merging a
+//! generated circuit, and only when the user asks for it.
 
-use std::sync::{Mutex, MutexGuard};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio_util::sync::CancellationToken;
 use tron_ai::{
-    AiError, Citation, CitationKind, Client, Design, DesignContext, EXPLAIN_LIMIT, Endpoint,
-    Finding, FindingSeverity, Location, REVIEW_LIMIT, Topic, View,
+    AiError, AssertionResult, Attempt, Circuit, Citation, CitationKind, Client, Design,
+    DesignContext, EXPLAIN_LIMIT, Endpoint, Finding, FindingSeverity, GenerateError, Generator,
+    Location, MAX_ATTEMPTS, MAX_PROMPT_CHARS, PartLibrary, Phase, Progress, REVIEW_LIMIT, Request,
+    Simulator, Topic, View,
 };
-use tron_core::{Session, Xy};
+use tron_core::sexpr::SExpr;
+use tron_core::{Session, SymbolPreview, Xy};
+use tron_library::Index;
 use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::error::{AppError, AppErrorKind};
-use crate::ipc::AppState;
+use crate::ipc::{
+    AppState, JunctionDot, NetLabel, NoConnectFlag, SymbolInstance, WireSegment, junction_dots,
+    net_labels, no_connect_flags, symbol_definitions, symbol_instances, wire_segments,
+};
+use crate::library::{LibraryState, read_index};
 use crate::routing::drc_violations;
 use crate::settings::{self, AiPreferences, Settings};
+use crate::sim;
 
 /// Emitted with an [`AiChunk`] for each piece of an explanation as it arrives.
 pub const AI_CHUNK_EVENT: &str = "ai-chunk";
+/// Emitted with an [`AiGenerationProgress`] at each step of a circuit generation.
+pub const AI_GENERATION_EVENT: &str = "ai-generation";
 /// The credential store service the API keys are saved under, one entry per endpoint.
 const KEY_SERVICE: &str = "Tron AI";
 const MAX_MODEL_CHARS: usize = 200;
@@ -45,6 +58,8 @@ pub struct AiSettings {
     pub has_key: bool,
     /// Whether the user agreed to send project data to the endpoint.
     pub consented: bool,
+    /// How many attempts circuit generation makes, from 1 to 10.
+    pub generation_retries: u32,
 }
 
 /// The `edit_ai_settings` argument. An empty endpoint clears it.
@@ -54,6 +69,8 @@ pub struct AiSettings {
 pub struct AiSettingsEdit {
     pub endpoint: String,
     pub model: String,
+    /// From 1 to 10.
+    pub generation_retries: u32,
 }
 
 /// How much a review finding matters.
@@ -206,10 +223,130 @@ pub struct AiChunk {
     pub text: String,
 }
 
-/// The one AI request that may run at a time. A new request cancels the one before it.
+/// The stage of a generation attempt, or how it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum AiPhase {
+    Requesting,
+    Compiling,
+    CheckingErc,
+    Simulating,
+    Failed,
+    Passed,
+}
+
+impl From<Phase> for AiPhase {
+    /// The IPC form of a generation phase.
+    fn from(phase: Phase) -> AiPhase {
+        match phase {
+            Phase::Requesting => AiPhase::Requesting,
+            Phase::Compiling => AiPhase::Compiling,
+            Phase::CheckingErc => AiPhase::CheckingErc,
+            Phase::Simulating => AiPhase::Simulating,
+            Phase::Failed => AiPhase::Failed,
+            Phase::Passed => AiPhase::Passed,
+        }
+    }
+}
+
+/// The payload of [`AI_GENERATION_EVENT`]: the step a generation reached. When `phase` is
+/// `failed`, `message` is the log of the attempt that failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AiGenerationProgress {
+    pub attempt: u32,
+    pub max_attempts: u32,
+    pub phase: AiPhase,
+    pub message: String,
+}
+
+/// One finished generation attempt: the stage that failed, or `passed`, and its log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AiAttempt {
+    pub number: u32,
+    pub phase: AiPhase,
+    pub log: String,
+}
+
+impl From<Attempt> for AiAttempt {
+    /// The IPC form of a generation attempt.
+    fn from(attempt: Attempt) -> AiAttempt {
+        AiAttempt {
+            number: attempt.number,
+            phase: AiPhase::from(attempt.phase),
+            log: attempt.log,
+        }
+    }
+}
+
+/// One simulated assertion of a generated circuit and what was measured.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AiAssertion {
+    /// The assertion as the model wrote it, such as `V(OUT) ~ 2.5 tol 0.05`.
+    pub text: String,
+    pub measured: f64,
+    /// `V` or `A`.
+    pub unit: String,
+    pub passed: bool,
+}
+
+impl From<AssertionResult> for AiAssertion {
+    /// The IPC form of an assertion result.
+    fn from(result: AssertionResult) -> AiAssertion {
+        AiAssertion {
+            text: result.text,
+            measured: result.measured,
+            unit: result.unit.to_owned(),
+            passed: result.passed,
+        }
+    }
+}
+
+/// A generated circuit that passed every check, offered for merging. Its items are drawn
+/// where they are placed when merged; `merge_ai_candidate` refuses it once the document
+/// is no longer at `baseRevision`.
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AiCandidate {
+    /// Names the candidate in `merge_ai_candidate`.
+    pub id: Uuid,
+    pub base_revision: u32,
+    /// The endpoint whose model wrote the circuit.
+    pub endpoint: String,
+    pub prompt: String,
+    pub max_attempts: u32,
+    /// Every attempt, the passing one last.
+    pub attempts: Vec<AiAttempt>,
+    pub assertions: Vec<AiAssertion>,
+    /// The circuit's symbol definitions as previews, keyed by library ID.
+    pub definitions: BTreeMap<String, SymbolPreview>,
+    pub instances: Vec<SymbolInstance>,
+    pub wires: Vec<WireSegment>,
+    pub junctions: Vec<JunctionDot>,
+    pub labels: Vec<NetLabel>,
+    pub no_connects: Vec<NoConnectFlag>,
+}
+
+/// The one AI request that may run at a time, and the last generated circuit. A new
+/// request cancels the one before it.
 #[derive(Default)]
 pub struct AiState {
     inner: Mutex<Requests>,
+    candidate: Mutex<Option<Candidate>>,
+}
+
+/// A generated circuit kept for merging, with the revision it was generated against.
+struct Candidate {
+    id: Uuid,
+    base_revision: u32,
+    circuit: Circuit,
 }
 
 #[derive(Default)]
@@ -231,6 +368,33 @@ impl AiState {
         if let Some((_, cancel)) = self.lock().active.take() {
             cancel.cancel();
         }
+    }
+
+    /// The generated circuit kept for merging, even after a panic elsewhere.
+    fn candidate(&self) -> MutexGuard<'_, Option<Candidate>> {
+        self.candidate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The component library as circuit generation reads it.
+struct LibraryParts<'a> {
+    app: &'a AppHandle,
+    state: &'a LibraryState,
+}
+
+impl PartLibrary for LibraryParts<'_> {
+    type Error = AppError;
+
+    /// The flattened definition of `lib_id`, such as `Device:R`, or `None` when the library
+    /// has no such symbol.
+    fn symbol(&mut self, lib_id: &str) -> Result<Option<SExpr>, AppError> {
+        let Some((lib, name)) = lib_id.split_once(':') else {
+            return Ok(None);
+        };
+        let named = |index: &Index| index.symbol_definition_named(lib, name);
+        read_index(self.app, self.state, named)
     }
 }
 
@@ -410,6 +574,7 @@ fn settings_view(preferences: &AiPreferences) -> Result<AiSettings, AppError> {
         model: preferences.model.clone(),
         has_key,
         consented: preferences.consented(),
+        generation_retries: preferences.generation_retries,
     })
 }
 
@@ -541,9 +706,16 @@ pub fn edit_ai_settings(app: AppHandle, settings: AiSettingsEdit) -> Result<AiSe
         let message = "Enter a model name of at most 200 characters on one line.";
         return Err(invalid(message));
     }
+    let retries = settings.generation_retries;
+    if !(1..=MAX_ATTEMPTS).contains(&retries) {
+        return Err(invalid(
+            "Enter a number of generation attempts from 1 to 10.",
+        ));
+    }
     let preferences = update_preferences(&app, |ai| {
         ai.endpoint = endpoint;
         ai.model = model;
+        ai.generation_retries = retries;
     })?;
     settings_view(&preferences)
 }
@@ -653,6 +825,160 @@ pub async fn explain_finding(app: AppHandle, topic: AiTopic) -> Result<AiExplana
     Ok(AiExplanation { text })
 }
 
+/// The prompt of a generation, trimmed, or the reason it can't be sent.
+fn generation_prompt(prompt: &str) -> Result<String, AppError> {
+    let prompt = prompt.trim();
+    if prompt.is_empty() {
+        return Err(invalid("Describe the circuit to generate."));
+    }
+    if prompt.chars().count() > MAX_PROMPT_CHARS {
+        let message = format!("Describe the circuit in at most {MAX_PROMPT_CHARS} characters.");
+        return Err(invalid(&message));
+    }
+    Ok(prompt.to_owned())
+}
+
+/// The error the UI shows for a generation that returned no circuit. When every attempt
+/// failed, the detail is the last attempt's log; the UI already has the others.
+fn generation_error(error: GenerateError<AppError>) -> AppError {
+    match error {
+        GenerateError::Ai(error) => AppError::from(error),
+        GenerateError::Library(error) => error,
+        GenerateError::Engine(error) => AppError::from(error),
+        GenerateError::Core(error) => AppError::from(error),
+        GenerateError::Exhausted(attempts) => {
+            let count = attempts.len();
+            let noun = if count == 1 { "attempt" } else { "attempts" };
+            let message = format!(
+                "No generated circuit passed its checks in {count} {noun}. Try again, or \
+                 describe the circuit in more detail."
+            );
+            let detail = attempts.last().map(|attempt| attempt.log.clone());
+            AppError::new(AppErrorKind::AiMalformed, message, detail)
+        }
+    }
+}
+
+/// The error for merging a circuit generated against an older document, or one that is
+/// no longer kept.
+fn candidate_stale() -> AppError {
+    AppError::new(
+        AppErrorKind::AiCandidateStale,
+        "The schematic changed since this circuit was generated. Generate again to merge it.",
+        None,
+    )
+}
+
+/// Asks the model for the circuit `prompt` describes, and checks each reply by compiling
+/// it, running the electrical rules check with it merged in, and simulating its
+/// assertions, retrying with the failure log up to the attempts set in AI Settings. Each
+/// step arrives as an [`AI_GENERATION_EVENT`]. Only a circuit that passes is returned;
+/// the document is unchanged until `merge_ai_candidate`.
+#[tauri::command]
+pub async fn generate_circuit(app: AppHandle, prompt: String) -> Result<AiCandidate, AppError> {
+    let prompt = generation_prompt(&prompt)?;
+    let preferences = read_preferences(&app)?;
+    let model = project_model(&preferences)?;
+    let library = app.state::<LibraryState>();
+    read_index(&app, &library, |_| Ok(()))?;
+    let ngspice = sim::ngspice_path(&app)?;
+    let code_models = sim::code_model_dir(&ngspice)?;
+    let simulator = Simulator {
+        ngspice,
+        code_models: Some(code_models),
+    };
+    let state = app.state::<AppState>();
+    let (base, context, base_revision) = state.with_revision(|session, revision| {
+        let context = design_context(session, EXPLAIN_LIMIT)?;
+        Ok::<_, AppError>((session.project().clone(), context, revision))
+    })??;
+    let client = client_for(&app, &preferences)?;
+    let request = Active::begin(&app);
+    *app.state::<AiState>().candidate() = None;
+
+    let max_attempts = preferences.generation_retries.clamp(1, MAX_ATTEMPTS);
+    let ask = Request {
+        model: &model,
+        prompt: &prompt,
+        design: &context.text,
+        max_attempts,
+    };
+    let mut parts = LibraryParts {
+        app: &app,
+        state: &library,
+    };
+    let mut generator = Generator {
+        client: &client,
+        base: &base,
+        library: &mut parts,
+        simulator: &simulator,
+    };
+    let on_progress = |step: Progress<'_>| {
+        let progress = AiGenerationProgress {
+            attempt: step.attempt,
+            max_attempts: step.max_attempts,
+            phase: AiPhase::from(step.phase),
+            message: step.message.to_owned(),
+        };
+        if let Err(error) = app.emit(AI_GENERATION_EVENT, &progress) {
+            eprintln!("could not report the generation progress: {error}");
+        }
+    };
+    let mut fresh = Uuid::new_v4;
+    let generation = generator.generate(&ask, &mut fresh, &request.cancel, on_progress);
+    let generated = generation.await.map_err(generation_error)?;
+
+    let preview = &generated.preview;
+    let attempts = generated.attempts.into_iter().map(AiAttempt::from);
+    let assertions = generated.results.into_iter().map(AiAssertion::from);
+    let candidate = AiCandidate {
+        id: Uuid::new_v4(),
+        base_revision,
+        endpoint: preferences.endpoint,
+        prompt,
+        max_attempts,
+        attempts: attempts.collect(),
+        assertions: assertions.collect(),
+        definitions: symbol_definitions(preview),
+        instances: symbol_instances(preview),
+        wires: wire_segments(preview),
+        junctions: junction_dots(preview),
+        labels: net_labels(preview),
+        no_connects: no_connect_flags(preview),
+    };
+    *app.state::<AiState>().candidate() = Some(Candidate {
+        id: candidate.id,
+        base_revision,
+        circuit: generated.circuit,
+    });
+    Ok(candidate)
+}
+
+/// Merges the generated circuit `candidate_id` into the schematic as one undo step, to the
+/// right of the existing design. Fails with `aiCandidateStale` when the document changed
+/// after the circuit was generated against `base_revision`.
+#[tauri::command]
+pub fn merge_ai_candidate(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ai: State<'_, AiState>,
+    candidate_id: Uuid,
+    base_revision: u32,
+) -> Result<(), AppError> {
+    let mut kept = ai.candidate();
+    let Some(candidate) = kept.as_ref() else {
+        return Err(candidate_stale());
+    };
+    if candidate.id != candidate_id || candidate.base_revision != base_revision {
+        return Err(candidate_stale());
+    }
+    let mut fresh = Uuid::new_v4;
+    let merge = |session: &mut Session| tron_ai::apply(&candidate.circuit, session, &mut fresh);
+    state.edit_at(&app, base_revision, candidate_stale, merge)?;
+    *kept = None;
+    Ok(())
+}
+
 /// Cancels the running AI request, which then fails with `aiCancelled`.
 #[tauri::command]
 pub fn cancel_ai_request(state: State<'_, AiState>) {
@@ -740,6 +1066,64 @@ mod tests {
         };
         assert_eq!(kind.len(), MAX_KIND_CHARS);
         assert_eq!(detail.unwrap().len(), MAX_DETAIL_CHARS);
+    }
+
+    #[test]
+    fn generation_prompts_are_trimmed_and_bounded() {
+        let trimmed = generation_prompt("  A divider.\n").unwrap();
+        assert_eq!(trimmed, "A divider.");
+        let empty = generation_prompt(" \n ").unwrap_err();
+        assert_eq!(empty.kind, AppErrorKind::InvalidEdit);
+        let long = "x".repeat(MAX_PROMPT_CHARS + 1);
+        let error = generation_prompt(&long).unwrap_err();
+        let expected = "Describe the circuit in at most 4000 characters.";
+        assert_eq!(error.message, expected);
+        let longest = "x".repeat(MAX_PROMPT_CHARS);
+        assert!(generation_prompt(&longest).is_ok());
+    }
+
+    #[test]
+    fn a_generation_that_never_passed_reports_the_last_log() {
+        let attempts = vec![
+            Attempt {
+                number: 1,
+                phase: Phase::Compiling,
+                log: "first".to_owned(),
+            },
+            Attempt {
+                number: 2,
+                phase: Phase::Simulating,
+                log: "second".to_owned(),
+            },
+        ];
+        let error = generation_error(GenerateError::Exhausted(attempts));
+        assert_eq!(error.kind, AppErrorKind::AiMalformed);
+        let expected = "No generated circuit passed its checks in 2 attempts.";
+        assert!(error.message.starts_with(expected));
+        assert_eq!(error.detail.as_deref(), Some("second"));
+        let library = AppError::new(AppErrorKind::LibraryNotReady, "Not yet.", None);
+        let error = generation_error(GenerateError::Library(library.clone()));
+        assert_eq!(error, library);
+        let cancelled = generation_error(GenerateError::Ai(AiError::Cancelled));
+        assert_eq!(cancelled.kind, AppErrorKind::AiCancelled);
+    }
+
+    #[test]
+    fn generation_types_use_the_ipc_names() {
+        let progress = AiGenerationProgress {
+            attempt: 2,
+            max_attempts: 3,
+            phase: AiPhase::from(Phase::CheckingErc),
+            message: "Checking the electrical rules.".to_owned(),
+        };
+        let json = serde_json::to_value(&progress).unwrap();
+        assert_eq!(json["phase"], "checkingErc");
+        assert_eq!(json["maxAttempts"], 3);
+        let stale = serde_json::to_value(candidate_stale()).unwrap();
+        assert_eq!(stale["kind"], "aiCandidateStale");
+        let json = serde_json::json!({ "endpoint": "", "model": "", "generationRetries": 5 });
+        let edit: AiSettingsEdit = serde_json::from_value(json).unwrap();
+        assert_eq!(edit.generation_retries, 5);
     }
 
     /// Saves, reads, and deletes a key in the real Windows credential store.

@@ -1461,6 +1461,40 @@ impl Session {
         }))
     }
 
+    /// Runs `edit`, which makes any number of edits through this session, and records them
+    /// as one undo step named `label`. When `edit` fails, every edit it made is undone, the
+    /// redo history is kept, and its error is returned.
+    pub fn batch(
+        &mut self,
+        label: &str,
+        edit: impl FnOnce(&mut Session) -> Result<(), CoreError>,
+    ) -> Result<Changes, CoreError> {
+        let depth = self.undo.len();
+        let redo = std::mem::take(&mut self.redo);
+        let result = edit(self);
+        let entries = self.undo.split_off(depth);
+        let mut changes = Changes::default();
+        let inverse = Command::Group {
+            label: label.to_owned(),
+            commands: entries.iter().map(|entry| entry.command.clone()).collect(),
+        }
+        .inverse();
+        inverse.apply(&mut self.project, &mut changes);
+        if let Err(error) = result {
+            self.redo = redo;
+            return Err(error);
+        }
+        if entries.is_empty() {
+            self.redo = redo;
+            return Ok(Changes::default());
+        }
+        let commands = entries.into_iter().map(|entry| entry.command).collect();
+        Ok(self.execute(Command::Group {
+            label: label.to_owned(),
+            commands,
+        }))
+    }
+
     pub fn undo(&mut self) -> Result<Changes, CoreError> {
         let entry = self.undo.pop().ok_or(CoreError::NothingToUndo)?;
         let mut changes = Changes::default();
@@ -2320,5 +2354,59 @@ mod tests {
             Err(CoreError::InvalidEdit(_))
         ));
         assert_eq!(session.project().schematic().symbols().len(), 1);
+    }
+
+    #[test]
+    fn a_batch_is_one_undo_step_that_restores_the_exact_schematic() {
+        let mut session = session();
+        let before = session.project().schematic().clone();
+        let mut serial = 100u128;
+        let mut fresh = || {
+            serial += 1;
+            Uuid::from_u128(serial)
+        };
+        let changes = session
+            .batch("Merge Generated Circuit", |session| {
+                place(session, SYMBOL_1);
+                session.set_symbol_field(SYMBOL_1, "Value", "10k")?;
+                let top = Point::new(Nm(100_000_000), Nm(46_190_000));
+                let stub = Point::new(Nm(100_000_000), Nm(43_650_000));
+                session.draw_wire(&[top, stub], &mut fresh)?;
+                session.place_label(LabelKind::Local, "OUT", stub, 1, &mut fresh)?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(changes.symbols && changes.definitions && changes.wiring);
+        let after = session.project().schematic().clone();
+        assert_eq!(after.symbols().len(), 1);
+        assert_eq!(after.symbols()[0].property("Value"), Some("10k"));
+        assert_eq!(after.labels().len(), 1);
+        assert_eq!(session.undo_label(), Some("Merge Generated Circuit"));
+
+        session.undo().unwrap();
+        assert_eq!(session.project().schematic(), &before);
+        assert!(!session.can_undo());
+        session.redo().unwrap();
+        assert_eq!(session.project().schematic(), &after);
+    }
+
+    #[test]
+    fn a_failed_batch_leaves_the_document_and_history_as_they_were() {
+        let mut session = session();
+        place(&mut session, SYMBOL_1);
+        session.undo().unwrap();
+        let before = session.project().schematic().clone();
+        let failed = session.batch("Merge Generated Circuit", |session| {
+            place(session, SYMBOL_2);
+            session.set_symbol_field(SYMBOL_2, "Missing", "x")?;
+            Ok(())
+        });
+        assert!(matches!(failed, Err(CoreError::InvalidEdit(_))));
+        assert_eq!(session.project().schematic(), &before);
+        assert!(!session.can_undo());
+        assert_eq!(session.redo_label(), Some("Place Symbol"));
+        let empty = session.batch("Nothing", |_| Ok(())).unwrap();
+        assert!(!empty.any());
+        assert_eq!(session.redo_label(), Some("Place Symbol"));
     }
 }

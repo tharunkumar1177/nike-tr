@@ -48,6 +48,7 @@ import {
   toErrorReport,
 } from "../ipc";
 import type { ErcMarker } from "../schematicDraw";
+import { useAiGeneration } from "../useAiGeneration";
 import type { LibraryStatusState } from "../useLibraryStatus";
 import {
   type ScreenPoint,
@@ -57,6 +58,7 @@ import {
 } from "../viewport";
 import { AiConsentDialog } from "./AiConsentDialog";
 import { AiExplainPanel } from "./AiExplainPanel";
+import { AiGeneratePanel } from "./AiGeneratePanel";
 import { AiReviewPanel } from "./AiReviewPanel";
 import { BoardCanvas } from "./BoardCanvas";
 import { LayersPanel } from "./LayersPanel";
@@ -166,6 +168,8 @@ interface EditorShellProps {
   onOpenSimulationSettings: () => void;
   /** Counts AI Design Review menu requests; each toggles the panel. */
   aiReviewTicket: number;
+  /** Counts Generate Circuit menu requests; each toggles the panel. */
+  aiGenerateTicket: number;
   /** Increases when the AI settings may have changed; the panel reloads them. */
   aiSettingsVersion: number;
   onOpenAiSettings: () => void;
@@ -203,6 +207,7 @@ export function EditorShell({
   simulationTicket,
   onOpenSimulationSettings,
   aiReviewTicket,
+  aiGenerateTicket,
   aiSettingsVersion,
   onOpenAiSettings,
   onViewportChange,
@@ -503,12 +508,14 @@ export function EditorShell({
   };
 
   const aiTicketRef = useRef(aiReviewTicket);
+  const generateTicketRef = useRef(aiGenerateTicket);
   const aiDirectoryRef = useRef(project.directory);
   const aiBusyRef = useRef(false);
   const reviewRequestRef = useRef(0);
   const explainRequestRef = useRef(0);
   const [aiSettings, setAiSettings] = useState<AiSettings | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [generateOpen, setGenerateOpen] = useState(false);
   const [review, setReview] = useState<ReviewState>(REVIEW_IDLE);
   const [reviewAnnouncement, setReviewAnnouncement] = useState("");
   const [explain, setExplain] = useState<ExplainState | null>(null);
@@ -520,7 +527,7 @@ export function EditorShell({
     review.status === "done" && review.revision !== project.revision;
 
   useLayoutEffect(() => {
-    aiBusyRef.current = reviewRunning || explaining;
+    aiBusyRef.current = reviewRunning || explaining || generation.running;
   });
 
   useEffect(() => {
@@ -544,7 +551,7 @@ export function EditorShell({
   }, [project.directory]);
 
   useEffect(() => {
-    if (!reviewOpen) {
+    if (!reviewOpen && !generateOpen) {
       return;
     }
     let current = true;
@@ -563,7 +570,7 @@ export function EditorShell({
     return () => {
       current = false;
     };
-  }, [reviewOpen, aiSettingsVersion]);
+  }, [reviewOpen, generateOpen, aiSettingsVersion]);
 
   useEffect(() => {
     const onChunk = ({ text }: AiChunk) =>
@@ -589,6 +596,40 @@ export function EditorShell({
       setAiSettings((settings) => settings && { ...settings, consented: true });
     }
   };
+
+  const generation = useAiGeneration(
+    project.revision,
+    project.directory,
+    askConsent,
+  );
+
+  const closeGenerate = () => {
+    if (generation.running) {
+      generation.stop();
+    }
+    setGenerateOpen(false);
+  };
+
+  const toggleGenerate = () => {
+    if (generateOpen) {
+      closeGenerate();
+    } else {
+      setGenerateOpen(true);
+    }
+  };
+
+  const toggleGenerateRef = useRef(toggleGenerate);
+  useLayoutEffect(() => {
+    toggleGenerateRef.current = toggleGenerate;
+  });
+
+  useEffect(() => {
+    if (aiGenerateTicket === generateTicketRef.current) {
+      return;
+    }
+    generateTicketRef.current = aiGenerateTicket;
+    toggleGenerateRef.current();
+  }, [aiGenerateTicket]);
 
   /** Cancels the running AI request, telling `announce` when that fails. */
   const cancelAi = (announce: (text: string) => void) => {
@@ -747,6 +788,26 @@ export function EditorShell({
 
   const aiPanels = (
     <>
+      {generateOpen && (
+        <AiGeneratePanel
+          settings={aiSettings}
+          generation={generation.state}
+          log={generation.log}
+          prompt={generation.prompt}
+          onPromptChange={generation.setPrompt}
+          stale={generation.stale}
+          merging={generation.merging}
+          announcement={generation.announcement}
+          onGenerate={generation.generate}
+          onStop={generation.stop}
+          onMerge={generation.merge}
+          onDiscard={generation.discard}
+          onCopyLog={generation.copyLog}
+          onOpenSettings={onOpenAiSettings}
+          onDownloadLibrary={onDownloadLibrary}
+          onClose={closeGenerate}
+        />
+      )}
       {reviewOpen && (
         <AiReviewPanel
           settings={aiSettings}

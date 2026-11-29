@@ -134,6 +134,7 @@ export function App() {
   const [drcTicket, setDrcTicket] = useState(0);
   const [simulationTicket, setSimulationTicket] = useState(0);
   const [aiReviewTicket, setAiReviewTicket] = useState(0);
+  const [aiGenerateTicket, setAiGenerateTicket] = useState(0);
   const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const libraryOffered = useRef(false);
   const closeLibraryDialog = useCallback(() => setLibraryDialogOpen(false), []);
@@ -661,6 +662,9 @@ export function App() {
       case "simulation-settings":
         setModal({ type: "simulationSettings" });
         return;
+      case "generate-circuit":
+        setAiGenerateTicket((ticket) => ticket + 1);
+        return;
       case "design-review":
         setAiReviewTicket((ticket) => ticket + 1);
         return;
@@ -900,6 +904,7 @@ export function App() {
           setModal({ type: "simulationSettings" })
         }
         aiReviewTicket={aiReviewTicket}
+        aiGenerateTicket={aiGenerateTicket}
         aiSettingsVersion={aiSettingsVersion}
         onOpenAiSettings={() => setModal({ type: "aiSettings" })}
         onViewportChange={updateViewport}

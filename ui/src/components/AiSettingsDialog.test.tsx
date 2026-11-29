@@ -25,6 +25,7 @@ const UNSET: AiSettings = {
   model: "",
   hasKey: false,
   consented: false,
+  generationRetries: 3,
 };
 
 const LOCAL: AiSettings = {
@@ -32,6 +33,7 @@ const LOCAL: AiSettings = {
   model: "llama3.2",
   hasKey: false,
   consented: false,
+  generationRetries: 3,
 };
 
 /** Mocks the core with `handlers`; returns every command it received. */
@@ -90,7 +92,31 @@ describe("AiSettingsDialog", () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     const edit = calls.find((call) => call.cmd === "edit_ai_settings");
     expect(edit?.args).toEqual({
-      settings: { endpoint: ENDPOINT, model: "llama3.2" },
+      settings: { endpoint: ENDPOINT, model: "llama3.2", generationRetries: 3 },
+    });
+  });
+
+  it("saves the attempts and refuses a number out of range", async () => {
+    const calls = mockCore({
+      get_ai_settings: () => LOCAL,
+      edit_ai_settings: () => ({ ...LOCAL, generationRetries: 5 }),
+    });
+    const onClose = vi.fn();
+    render(<AiSettingsDialog onClose={onClose} />);
+    await waitForLoad();
+    const attempts = field("Generation attempts");
+    expect(attempts.value).toBe("3");
+    fireEvent.change(attempts, { target: { value: "11" } });
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("Enter a number from 1 to 10.");
+    expect(button("Save").disabled).toBe(true);
+    fireEvent.change(attempts, { target: { value: "5" } });
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(button("Save"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const edit = calls.find((call) => call.cmd === "edit_ai_settings");
+    expect(edit?.args).toEqual({
+      settings: { endpoint: ENDPOINT, model: "llama3.2", generationRetries: 5 },
     });
   });
 

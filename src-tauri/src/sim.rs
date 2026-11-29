@@ -438,7 +438,7 @@ fn missing_vector(vector: &str) -> AppError {
 }
 
 /// The ngspice library: the one `TRON_NGSPICE` names, or else the bundled one.
-fn ngspice_path(app: &AppHandle) -> Result<PathBuf, AppError> {
+pub(crate) fn ngspice_path(app: &AppHandle) -> Result<PathBuf, AppError> {
     let mut checked = Vec::new();
     if let Some(path) = std::env::var_os(NGSPICE_ENV).map(PathBuf::from) {
         if path.is_file() {
@@ -466,7 +466,7 @@ fn ngspice_path(app: &AppHandle) -> Result<PathBuf, AppError> {
 
 /// The XSPICE code models for the library at `library`: the installer's `codemodels`
 /// folder beside it, or `lib/ngspice` in the layout of ngspice's own archive.
-fn code_model_dir(library: &Path) -> Result<PathBuf, AppError> {
+pub(crate) fn code_model_dir(library: &Path) -> Result<PathBuf, AppError> {
     let beside = library.parent().map(|dir| dir.join(CODE_MODELS_DIR));
     let archive = library
         .parent()

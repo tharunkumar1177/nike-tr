@@ -29,7 +29,7 @@ pub struct Settings {
 }
 
 /// The AI assistant's settings. The key lives in the system credential store instead.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiPreferences {
     /// The normalized base URL of an OpenAI-compatible API, or empty when unset.
@@ -40,6 +40,26 @@ pub struct AiPreferences {
     /// Endpoints the user agreed to send project data to.
     #[serde(default)]
     pub consented_endpoints: Vec<String>,
+    /// How many attempts circuit generation makes before it gives up.
+    #[serde(default = "default_generation_retries")]
+    pub generation_retries: u32,
+}
+
+/// The number of generation attempts a new settings file starts with.
+fn default_generation_retries() -> u32 {
+    tron_ai::DEFAULT_ATTEMPTS
+}
+
+impl Default for AiPreferences {
+    /// No endpoint, no model, no consents, and the default number of generation attempts.
+    fn default() -> AiPreferences {
+        AiPreferences {
+            endpoint: String::new(),
+            model: String::new(),
+            consented_endpoints: Vec::new(),
+            generation_retries: default_generation_retries(),
+        }
+    }
 }
 
 impl AiPreferences {
@@ -171,6 +191,22 @@ mod tests {
         assert_eq!(Settings::read(&path).unwrap(), settings);
         settings.ai.endpoint = "https://api.example.com/v1".to_owned();
         assert!(!settings.ai.consented());
+    }
+
+    #[test]
+    fn generation_attempts_default_when_missing_and_round_trip() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(SETTINGS_FILE);
+        let older = r#"{ "ai": { "endpoint": "http://localhost:11434/v1" } }"#;
+        fs::write(&path, older).unwrap();
+        let read = Settings::read(&path).unwrap();
+        assert_eq!(read.ai.generation_retries, tron_ai::DEFAULT_ATTEMPTS);
+        let mut settings = read;
+        settings.ai.generation_retries = 7;
+        settings.write(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"generationRetries\": 7"));
+        assert_eq!(Settings::read(&path).unwrap(), settings);
     }
 
     #[test]

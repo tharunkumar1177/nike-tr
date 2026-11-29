@@ -6,9 +6,9 @@ The user can design with an LLM as an alternative entry point. They can describe
 
 ## Current verified status
 
-**Status:** Partial
+**Status:** Implemented
 
-Slice 10 (the assistant) is implemented: endpoint, model, and key settings, consent per endpoint, the design review with cited parts and nets, and streamed explanations of ERC, DRC, and simulation results. Its Rust and Vitest tests pass in CI on branch `slice-10-ai-assistant`. Slice 11 (prompt to circuit, the DSL, and the verification loop) is Planned.
+Slice 10 (the assistant) is implemented: endpoint, model, and key settings, consent per endpoint, the design review with cited parts and nets, and streamed explanations of ERC, DRC, and simulation results. Its Rust and Vitest tests pass in CI on branch `slice-10-ai-assistant`. Slice 11 (prompt to circuit, the DSL, and the verification loop) is implemented, and its Rust and Vitest tests pass in CI on branch `slice-11-ai-generation`, including the Windows installer build.
 
 ## Architecture dependencies
 
@@ -22,7 +22,14 @@ Slice 10 (the assistant) is implemented: endpoint, model, and key settings, cons
 
 ### AI generation with verification
 
-The DSL is a small declarative language for components, nets, and simulation assertions, compiled by `crates/ai`. A candidate design is offered to the user only after it compiles, passes ERC, and passes its assertions. The user can see the failure log from each retry. The retry limit is configurable and defaults to 3. (Planned for slice 11.)
+The DSL is a small declarative language for components, nets, and simulation assertions, compiled by `crates/ai`. A candidate design is offered to the user only after it compiles, passes ERC, and passes its assertions. The user can see the failure log from each retry. The retry limit is configurable and defaults to 3.
+
+- `crates/ai/src/dsl.rs` parses one statement per line: parts (`R`, `C`, `L`, `V`, `I`, or a library symbol `<lib>:<name>`), the nets that join their pins, one analysis, and the assertions. It reads the first fenced block of the reply and allows at most 60 parts, 120 nets, and 20 assertions. Every error names its line and column so the log can go back to the model as is.
+- `crates/ai/src/circuit.rs` resolves each part through `PartLibrary` (in the app, the downloaded symbol index), gives it the next free reference, and lays the parts out on a grid to the right of the existing design. Each connected pin gets a short wire stub and a local label with its net's name, a net named like a power symbol (`GND`, `+5V`, ...) gets that power symbol, and an unused pin gets a no-connect flag. So a net named like an existing label or power symbol joins that net. `apply` adds everything inside `Session::batch`, so the merge is one undo step, "Merge Generated Circuit".
+- `crates/ai/src/check.rs` runs ERC on a copy of the design with the candidate merged and counts only violations the design did not already have, at most 20 of them in the log. It then simulates the candidate on its own and measures each assertion (a value at the operating point, a value at a time, or the minimum, maximum, average, RMS, or peak-to-peak of a transient waveform).
+- `crates/ai/src/generate.rs` runs the loop. The system message carries the language reference and the first user message the description and the design context; each failure adds the model's reply and the attempt's log (cut to 6000 characters) to the conversation. It reports the phase of each attempt and stops at the configured number of attempts (clamped to 1 through 10), failing with every attempt's log.
+- `src-tauri/src/ai.rs` holds one candidate with the revision it was generated against. `merge_ai_candidate` refuses a different id or a changed revision with `aiCandidateStale`, applies the candidate through `AppState::edit_at`, and drops it. Generation uses the same simulator settings as the interactive simulation, because the ngspice engine is shared by the whole process.
+- The UI (`ui/src/useAiGeneration.ts` and `AiGeneratePanel.tsx`) shows each attempt's phase and log as events arrive, previews a passing candidate on its own canvas, and marks it out of date as soon as the document revision moves. Merge is then disabled and the panel offers Generate Again.
 
 ### Secrets and network
 
@@ -40,11 +47,11 @@ The DSL is a small declarative language for components, nets, and simulation ass
 
 ### Design document ownership
 
-Merging generated output is one undoable command (slice 11). Review and explanation are read-only: no AI command edits the document.
+Merging a generated circuit is the only AI edit, and it is one undoable command. Review, explanation, and generation itself are read-only: the candidate is checked on a copy of the design.
 
 ### Error and recovery
 
-Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HTTP status read into the message: 404 means no such model or a wrong URL, 5xx a service error, 401 a rejected key, 403 a key that may not use the model, and 429 the Retry-After seconds. The panels offer AI Settings for `aiNotConfigured`, `aiAuth`, `invalidEdit`, and `settings`, and a retry for everything else (`aiErrorAction`).
+Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HTTP status read into the message: 404 means no such model or a wrong URL, 5xx a service error, 401 a rejected key, 403 a key that may not use the model, and 429 the Retry-After seconds. The panels offer AI Settings for `aiNotConfigured`, `aiAuth`, `invalidEdit`, and `settings`, and a retry for everything else (`aiErrorAction`). A generation whose attempts all fail returns `aiMalformed` with the last log as the detail; the generation panel also offers Download Library for `libraryNotReady` and Generate Again for `aiCandidateStale`.
 
 ## Related blueprints
 
@@ -56,7 +63,7 @@ Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HT
 
 ### Impact checks
 
-- [component-library](component-library.md) — when part search is exposed to the model as a tool.
+- [component-library](component-library.md) — generated library parts resolve through `symbol_definition_named` in the index; part search is not yet exposed to the model as a tool.
 
 ## Relevant implementation and tests
 
@@ -68,15 +75,20 @@ Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HT
 - `ui/src/components/AiSettingsDialog.tsx`, `AiConsentDialog.tsx`, and `AiSettingsDialog.test.tsx`.
 - `ui/src/components/AiReviewPanel.tsx`, `AiExplainPanel.tsx`, and `AiReviewPanel.test.tsx`.
 - `ui/src/components/EditorShell.tsx` — owns the review and explanation state, the chunk subscription, and the consent prompt; the Explain buttons in `RulesPanel.tsx` and `SimPanel.tsx`.
-- Wireframes: [assets/wireframes/ai-assistant.txt](../assets/wireframes/ai-assistant.txt).
+- `crates/ai/src/dsl.rs`, `circuit.rs`, `check.rs`, and `generate.rs` — the language, the compiler and merge, the checks, and the loop, with unit tests for parsing, syntax errors with their line and column, fenced replies, log cutting, and the first message. `crates/ai/tests/circuit.rs` compiles circuits against the real KiCad symbol fixtures (a divider, a merge that is one undo step and passes ERC and simulation, a second circuit placed further right with new references that joins an existing net by name, named pins and no-connect flags, unknown parts named by line, and a pin on two nets). `crates/ai/tests/generate.rs` runs the loop against a loopback HTTP server that plays the model (failures fed back until a circuit passes, attempts running out, and transient statistics).
+- `crates/core/src/session.rs` — `Session::batch`, one undo step for many edits, rolled back when one fails. `crates/library/src/index.rs` — `symbol_definition_named`.
+- `src-tauri/src/ai.rs` — `generate_circuit`, `merge_ai_candidate`, and the `ai-generation` event, with tests for the prompt bounds, the exhausted error and its detail, and the IPC names. `src-tauri/src/settings.rs` — `generationRetries`, defaulted for older settings files.
+- `ui/src/useAiGeneration.ts`, `ui/src/components/AiGeneratePanel.tsx`, and `AiGeneratePanel.test.tsx`; the generation helpers in `ui/src/ai.ts`; the attempts field in `AiSettingsDialog.tsx`; `fitToBounds` in `ui/src/viewport.ts`; Tools menu item `generate-circuit` (needs a project).
+- Wireframes: [assets/wireframes/ai-assistant.txt](../assets/wireframes/ai-assistant.txt) and [assets/wireframes/ai-generation.txt](../assets/wireframes/ai-generation.txt).
 
 ## Acceptance or verification criteria
 
 - [x] Endpoint and key settings are saved, and the key never appears in project files or logs. Verified by the settings round trip, the Windows credential store test, and the 401 test that checks the key is masked.
 - [x] Design review cites the specific components and nets it comments on, with jump-to-location. Verified by the `resolve` tests in `crates/ai/src/review.rs` and the panel test that jumps to a cited part.
 - [x] Explanations of ERC, DRC, and simulation results stream into the panel and can be stopped. Verified by the streaming and cancel tests in `crates/ai/tests/client.rs` and the explanation panel tests.
-- [ ] Prompt-to-circuit produces a schematic only after it compiles, passes ERC, and passes its assertions. Failures are visible. (Slice 11.)
-- [ ] The DSL compiler has unit tests covering valid input, syntax errors, and unknown parts. (Slice 11.)
+- [x] Prompt-to-circuit produces a schematic only after it compiles, passes ERC, and passes its assertions. Failures are visible. Verified by the loop tests in `crates/ai/tests/generate.rs` and the panel tests.
+- [x] The DSL compiler has unit tests covering valid input, syntax errors, and unknown parts. Verified by the `dsl.rs` tests and `crates/ai/tests/circuit.rs`.
+- [x] Merging a generated circuit is one undo step and is refused after the schematic changes. Verified by the merge test in `crates/ai/tests/circuit.rs`, the `Session::batch` tests, and the stale panel test.
 
 ## Remaining gaps and unknowns
 
@@ -87,3 +99,8 @@ Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HT
 - A connection test shares the one-request slot, so it cancels a running review or explanation.
 - Explanations are shown as plain text; Markdown from the model is not rendered.
 - Whether an AI suggestion for initial board placement is worth adding is undecided, and it is deferred until after slice 11.
+- Generation places single-unit library parts only; a multi-unit symbol is refused with its line.
+- Assertions can simulate only `R`, `C`, `L`, `V`, and `I` parts and library symbols with a simulation model; others fail the simulation phase with the part named.
+- Assertions run on the candidate alone, not on the merged design, so loading from existing circuitry is not simulated.
+- A generated net joins the design only by a local label or power symbol name; it cannot attach to an existing pin directly, and the view does not center on the merged block.
+- No test runs generation against a real model, so how often models write valid DSL in three attempts is unmeasured.

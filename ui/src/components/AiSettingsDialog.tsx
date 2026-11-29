@@ -1,10 +1,16 @@
 /**
- * The AI Settings dialog: the OpenAI-compatible endpoint and model, the API
- * key kept in the system credential store, and a connection test that lists
- * the endpoint's models without sending project data.
+ * The AI Settings dialog: the OpenAI-compatible endpoint and model, how many
+ * attempts circuit generation makes, the API key kept in the system
+ * credential store, and a connection test that lists the endpoint's models
+ * without sending project data.
  */
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
-import { AI_ENDPOINT_PRESETS } from "../ai";
+import {
+  AI_ENDPOINT_PRESETS,
+  MAX_GENERATION_ATTEMPTS,
+  MIN_GENERATION_ATTEMPTS,
+  parseGenerationAttempts,
+} from "../ai";
 import type { AiSettings } from "../bindings/AiSettings";
 import {
   type ErrorReport,
@@ -21,8 +27,11 @@ import { Modal } from "./Modal";
 const ENDPOINT_HINT =
   "An OpenAI-compatible URL. It must use HTTPS unless the server runs on this computer.";
 const PRIVACY_NOTE =
-  "Design reviews and explanations send the project's parts, nets, and ERC and DRC results to this endpoint. The key stays in the system credential store.";
+  "Design reviews, explanations, and circuit generation send the project's parts, nets, and ERC and DRC results to this endpoint, and generation also sends your circuit description. The key stays in the system credential store.";
 const NO_KEY_HINT = "Local servers such as Ollama and LM Studio need no key.";
+const ATTEMPTS_HINT =
+  "How many times circuit generation retries after a failure, from 1 to 10.";
+const ATTEMPTS_ERROR = "Enter a number from 1 to 10.";
 
 /** Which action is waiting for the core. */
 type Pending = "save" | "key" | "test";
@@ -47,10 +56,13 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
   const modelId = useId();
   const modelsId = useId();
   const keyId = useId();
+  const attemptsId = useId();
+  const attemptsHintId = useId();
   const [saved, setSaved] = useState<AiSettings | null>(null);
   const [loadError, setLoadError] = useState<ErrorReport | null>(null);
   const [endpoint, setEndpoint] = useState("");
   const [model, setModel] = useState("");
+  const [attempts, setAttempts] = useState("");
   const [key, setKey] = useState("");
   const [models, setModels] = useState<string[] | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -66,6 +78,7 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
           setSaved(settings);
           setEndpoint(settings.endpoint);
           setModel(settings.model);
+          setAttempts(String(settings.generationRetries));
         }
       },
       (failure: unknown) => {
@@ -88,19 +101,23 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
     };
   }, []);
 
+  const attemptsValue = parseGenerationAttempts(attempts);
+  const generationRetries = attemptsValue ?? saved?.generationRetries ?? 0;
   const dirty =
     saved === null ||
     endpoint.trim() !== saved.endpoint ||
-    model.trim() !== saved.model;
+    model.trim() !== saved.model ||
+    generationRetries !== saved.generationRetries;
 
   /** Shows the settings as the core saved them. */
   const adopt = (settings: AiSettings) => {
     setSaved(settings);
     setEndpoint(settings.endpoint);
     setModel(settings.model);
+    setAttempts(String(settings.generationRetries));
   };
 
-  /** Saves the endpoint and model when they changed. */
+  /** Saves the endpoint, model, and generation attempts when they changed. */
   const saveSettings = async (): Promise<AiSettings> => {
     if (!dirty && saved !== null) {
       return saved;
@@ -108,6 +125,7 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
     const settings = await editAiSettings({
       endpoint: endpoint.trim(),
       model: model.trim(),
+      generationRetries,
     });
     adopt(settings);
     return settings;
@@ -176,6 +194,7 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
   }
 
   const busy = saved === null || pending !== null;
+  const attemptsInvalid = saved !== null && attemptsValue === null;
   const hasEndpoint = endpoint.trim().length > 0;
   const keySaved = saved !== null && saved.hasKey && !dirty;
   let consentNote = "";
@@ -238,6 +257,35 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
                   <option key={name} value={name} />
                 ))}
               </datalist>
+            )}
+          </div>
+        </fieldset>
+        <fieldset className="form__section" disabled={busy}>
+          <legend className="form__legend">Circuit generation</legend>
+          <div className="field">
+            <label className="field__label" htmlFor={attemptsId}>
+              Generation attempts
+            </label>
+            <input
+              id={attemptsId}
+              className="input ai-settings__attempts"
+              type="number"
+              inputMode="numeric"
+              min={MIN_GENERATION_ATTEMPTS}
+              max={MAX_GENERATION_ATTEMPTS}
+              step={1}
+              value={attempts}
+              aria-invalid={attemptsInvalid}
+              aria-describedby={attemptsHintId}
+              onChange={(event) => setAttempts(event.target.value)}
+            />
+            <p id={attemptsHintId} className="field__hint">
+              {ATTEMPTS_HINT}
+            </p>
+            {attemptsInvalid && (
+              <p className="form__error" role="alert">
+                {ATTEMPTS_ERROR}
+              </p>
             )}
           </div>
         </fieldset>
@@ -308,7 +356,7 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
           <button
             type="submit"
             className="button button--primary"
-            disabled={busy}
+            disabled={busy || attemptsInvalid}
           >
             Save
           </button>
