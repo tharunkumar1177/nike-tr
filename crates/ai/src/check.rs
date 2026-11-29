@@ -270,7 +270,9 @@ impl Measure<'_> {
         let found = self.deck.devices.iter().find(|(_, of)| *of == placed);
         match found {
             Some((device, _)) => Ok(format!("{}#branch", device.to_ascii_lowercase())),
-            None => Err(format!("I({reference}) can't be measured: {reference} is not simulated.")),
+            None => Err(format!(
+                "I({reference}) can't be measured: {reference} is not simulated."
+            )),
         }
     }
 

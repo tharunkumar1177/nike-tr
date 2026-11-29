@@ -192,7 +192,9 @@ impl<L: PartLibrary> Generator<'_, L> {
             };
             let reply = self.client.complete(&chat, cancel).await;
             let reply = reply.map_err(GenerateError::Ai)?;
-            let outcome = self.check(&reply, &known, fresh, cancel, &mut report).await?;
+            let outcome = self
+                .check(&reply, &known, fresh, cancel, &mut report)
+                .await?;
             match outcome {
                 Outcome::Passed(passed) => {
                     let (mut generated, log) = *passed;
@@ -331,7 +333,10 @@ fn listed(heading: &str, lines: &[String]) -> String {
 fn result_line(result: &AssertionResult) -> String {
     let verdict = if result.passed { "PASS" } else { "FAIL" };
     let measured = number(result.measured);
-    format!("{verdict} {} (measured {measured} {})", result.text, result.unit)
+    format!(
+        "{verdict} {} (measured {measured} {})",
+        result.text, result.unit
+    )
 }
 
 /// A measured value with enough digits to compare against a tolerance.

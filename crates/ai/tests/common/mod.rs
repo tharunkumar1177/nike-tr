@@ -107,8 +107,14 @@ fn definitions() -> HashMap<String, String> {
         ("Device:R", two_pin("R", "R", 3.81, ["~", "~"])),
         ("Device:C", two_pin("C", "C", 3.81, ["~", "~"])),
         ("Device:LED", two_pin("LED", "D", 3.81, ["K", "A"])),
-        ("Simulation_SPICE:VDC", two_pin("VDC", "V", 5.08, ["~", "~"])),
-        ("Simulation_SPICE:VSIN", two_pin("VSIN", "V", 5.08, ["~", "~"])),
+        (
+            "Simulation_SPICE:VDC",
+            two_pin("VDC", "V", 5.08, ["~", "~"]),
+        ),
+        (
+            "Simulation_SPICE:VSIN",
+            two_pin("VSIN", "V", 5.08, ["~", "~"]),
+        ),
         ("power:GND", power("GND", "#PWR", "power_in")),
         ("power:+5V", power("+5V", "#PWR", "power_in")),
         ("power:PWR_FLAG", power("PWR_FLAG", "#FLG", "power_out")),

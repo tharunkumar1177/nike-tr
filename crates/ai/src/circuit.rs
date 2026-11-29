@@ -319,14 +319,18 @@ pub fn compile<L: PartLibrary>(
         } else {
             written.clone()
         };
-        circuit.references.push((written.clone(), reference.clone()));
+        circuit
+            .references
+            .push((written.clone(), reference.clone()));
         place_part(&mut circuit, &mut cursor, &part, &joined[index], reference);
     }
 
     cursor.new_row();
     for net in &program.nets {
         let Some(symbol) = power.get(net.name.as_str()) else {
-            circuit.nets.push((net.name.clone(), format!("/{}", net.name)));
+            circuit
+                .nets
+                .push((net.name.clone(), format!("/{}", net.name)));
             continue;
         };
         circuit.nets.push((net.name.clone(), net.name.clone()));
@@ -336,7 +340,14 @@ pub fn compile<L: PartLibrary>(
         let power_reference = next_reference("#PWR", &mut taken);
         let flag_reference = flag.map(|_| next_reference("#FLG", &mut taken));
         let references = (power_reference, flag_reference);
-        place_power(&mut circuit, &mut cursor, &net.name, symbol, flag, references);
+        place_power(
+            &mut circuit,
+            &mut cursor,
+            &net.name,
+            symbol,
+            flag,
+            references,
+        );
     }
     Ok(circuit)
 }
@@ -429,7 +440,9 @@ fn usable_pins(lib_id: &str, definition: &SExpr) -> Result<Vec<(Pin, bool)>, Str
     }
     let units = unit_count(definition);
     if units > 1 {
-        return Err(format!("{lib_id} has {units} units. Use a part with a single unit."));
+        return Err(format!(
+            "{lib_id} has {units} units. Use a part with a single unit."
+        ));
     }
     match unit_pins(definition, 1) {
         Ok(pins) => Ok(pins),

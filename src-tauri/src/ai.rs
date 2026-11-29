@@ -708,7 +708,9 @@ pub fn edit_ai_settings(app: AppHandle, settings: AiSettingsEdit) -> Result<AiSe
     }
     let retries = settings.generation_retries;
     if !(1..=MAX_ATTEMPTS).contains(&retries) {
-        return Err(invalid("Enter a number of generation attempts from 1 to 10."));
+        return Err(invalid(
+            "Enter a number of generation attempts from 1 to 10.",
+        ));
     }
     let preferences = update_preferences(&app, |ai| {
         ai.endpoint = endpoint;

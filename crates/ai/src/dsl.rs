@@ -36,7 +36,11 @@ pub struct DslError {
 impl fmt::Display for DslError {
     /// The error as the attempt log shows it: `line 3, column 6: ...`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "line {}, column {}: {}", self.line, self.column, self.message)
+        write!(
+            f,
+            "line {}, column {}: {}",
+            self.line, self.column, self.message
+        )
     }
 }
 
@@ -52,7 +56,10 @@ pub enum PartKind {
     CurrentSource(Source),
     /// A library symbol; it simulates only if its reference prefix names an R, C, L, V,
     /// or I device and its value is a number.
-    Symbol { lib: String, name: String },
+    Symbol {
+        lib: String,
+        name: String,
+    },
 }
 
 /// The waveform of an independent source.
@@ -152,7 +159,10 @@ pub enum Statistic {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Comparison {
     /// Within `tolerance` of `target`.
-    Near { target: f64, tolerance: f64 },
+    Near {
+        target: f64,
+        tolerance: f64,
+    },
     AtLeast(f64),
     AtMost(f64),
 }
@@ -622,7 +632,9 @@ impl Parser {
             message: message.to_owned(),
         };
         if self.parts.is_empty() {
-            return Err(at_end("The circuit has no parts. Declare them with part lines."));
+            return Err(at_end(
+                "The circuit has no parts. Declare them with part lines.",
+            ));
         }
         let Some((_, analysis)) = self.analysis else {
             return Err(at_end(
@@ -759,7 +771,9 @@ fn check_reference(text: &str) -> Result<(), String> {
 fn check_net_name(text: &str) -> Result<(), String> {
     let allowed = |c: char| c.is_ascii_alphanumeric() || "_+-.".contains(c);
     if text.chars().count() > MAX_NET_CHARS {
-        return Err(format!("A net name can be at most {MAX_NET_CHARS} characters."));
+        return Err(format!(
+            "A net name can be at most {MAX_NET_CHARS} characters."
+        ));
     }
     if text == "0" {
         return Err("Name the ground net GND, not 0.".to_owned());

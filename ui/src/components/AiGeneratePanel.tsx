@@ -183,7 +183,9 @@ function AttemptRow({ attempt, maxAttempts, onCopy }: AttemptRowProps) {
           </button>
         </span>
         {open && (
-          <pre id={logId} className="ai-generate__log">{attempt.log}</pre>
+          <pre id={logId} className="ai-generate__log">
+            {attempt.log}
+          </pre>
         )}
       </span>
     </li>
@@ -304,7 +306,9 @@ function PromptForm({
         onChange={(event) => onPromptChange(event.target.value)}
         onKeyDown={onKeyDown}
       />
-      <p id={hintId} className="field__hint">{SUBMIT_HINT}</p>
+      <p id={hintId} className="field__hint">
+        {SUBMIT_HINT}
+      </p>
       <div className="ai-generate__examples">
         <span className="erc-panel__note">Try an example:</span>
         {EXAMPLES.map((example) => (
@@ -460,7 +464,9 @@ export function AiGeneratePanel({
         : "Starting the generation...";
       content = (
         <>
-          <p className="ai-generate__current" role="status">{status}</p>
+          <p className="ai-generate__current" role="status">
+            {status}
+          </p>
           {attempts}
         </>
       );
