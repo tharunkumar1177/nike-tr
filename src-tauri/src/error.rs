@@ -64,6 +64,20 @@ pub enum AppErrorKind {
     SimNotFound,
     /// The schematic or board changed after the board update was reviewed.
     BoardUpdateConflict,
+    /// No AI endpoint, or no model, is set.
+    AiNotConfigured,
+    /// The user has not agreed to send project data to the AI endpoint; the detail names it.
+    AiConsentRequired,
+    /// The AI endpoint could not be reached, or it refused or failed the request.
+    AiNetwork,
+    /// The AI endpoint is limiting requests; the message says how long to wait, if it said.
+    AiRateLimited,
+    /// The AI endpoint rejected the API key, or what the key may do.
+    AiAuth,
+    /// The AI model's reply could not be read.
+    AiMalformed,
+    /// The AI request was cancelled, or a newer one replaced it.
+    AiCancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
