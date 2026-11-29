@@ -6,9 +6,9 @@ The user can design with an LLM as an alternative entry point. They can describe
 
 ## Current verified status
 
-**Status:** Partial
+**Status:** Implemented
 
-Slice 10 (the assistant) is implemented: endpoint, model, and key settings, consent per endpoint, the design review with cited parts and nets, and streamed explanations of ERC, DRC, and simulation results. Its Rust and Vitest tests pass in CI on branch `slice-10-ai-assistant`. Slice 11 (prompt to circuit, the DSL, and the verification loop) is implemented on branch `slice-11-ai-generation`; its CI verification is pending.
+Slice 10 (the assistant) is implemented: endpoint, model, and key settings, consent per endpoint, the design review with cited parts and nets, and streamed explanations of ERC, DRC, and simulation results. Its Rust and Vitest tests pass in CI on branch `slice-10-ai-assistant`. Slice 11 (prompt to circuit, the DSL, and the verification loop) is implemented, and its Rust and Vitest tests pass in CI on branch `slice-11-ai-generation`, including the Windows installer build.
 
 ## Architecture dependencies
 
@@ -86,9 +86,9 @@ Each `AiError` maps to its `AppError` kind in `src-tauri/src/ai.rs`, with the HT
 - [x] Endpoint and key settings are saved, and the key never appears in project files or logs. Verified by the settings round trip, the Windows credential store test, and the 401 test that checks the key is masked.
 - [x] Design review cites the specific components and nets it comments on, with jump-to-location. Verified by the `resolve` tests in `crates/ai/src/review.rs` and the panel test that jumps to a cited part.
 - [x] Explanations of ERC, DRC, and simulation results stream into the panel and can be stopped. Verified by the streaming and cancel tests in `crates/ai/tests/client.rs` and the explanation panel tests.
-- [ ] Prompt-to-circuit produces a schematic only after it compiles, passes ERC, and passes its assertions. Failures are visible. Covered by the loop tests in `crates/ai/tests/generate.rs` and the panel tests; CI verification pending.
-- [ ] The DSL compiler has unit tests covering valid input, syntax errors, and unknown parts. Covered by the `dsl.rs` tests and `crates/ai/tests/circuit.rs`; CI verification pending.
-- [ ] Merging a generated circuit is one undo step and is refused after the schematic changes. Covered by the merge test in `crates/ai/tests/circuit.rs`, the `Session::batch` tests, and the stale panel test; CI verification pending.
+- [x] Prompt-to-circuit produces a schematic only after it compiles, passes ERC, and passes its assertions. Failures are visible. Verified by the loop tests in `crates/ai/tests/generate.rs` and the panel tests.
+- [x] The DSL compiler has unit tests covering valid input, syntax errors, and unknown parts. Verified by the `dsl.rs` tests and `crates/ai/tests/circuit.rs`.
+- [x] Merging a generated circuit is one undo step and is refused after the schematic changes. Verified by the merge test in `crates/ai/tests/circuit.rs`, the `Session::batch` tests, and the stale panel test.
 
 ## Remaining gaps and unknowns
 
