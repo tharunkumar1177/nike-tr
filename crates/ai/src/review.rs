@@ -413,6 +413,33 @@ mod tests {
         assert!(parse_findings("{\"findings\": []}").unwrap().is_empty());
     }
 
+    const DIVIDER: &str = include_str!("../../core/tests/golden/wiring/divider.kicad_sch");
+    const R1: Uuid = Uuid::from_u128(0xa100_0000_0000_4000_8000_0000_0000_0001);
+    const R2: Uuid = Uuid::from_u128(0xa100_0000_0000_4000_8000_0000_0000_0002);
+
+    #[test]
+    fn citations_point_at_the_parts_and_nets_they_name() {
+        let schematic = Schematic::parse(DIVIDER).unwrap();
+        let raw = RawFinding {
+            severity: FindingSeverity::Warning,
+            summary: "Check the divider ratio".to_owned(),
+            detail: String::new(),
+            references: vec!["r1".to_owned(), "U9".to_owned()],
+            nets: vec!["OUT".to_owned(), "NOPE".to_owned()],
+        };
+        let findings = resolve(vec![raw], &schematic, &[]);
+        let citations = &findings[0].citations;
+        assert_eq!(citations.len(), 4);
+        let part = citations[0].location.as_ref().unwrap();
+        assert_eq!(part.view, View::Schematic);
+        assert_eq!(part.uuids, [R1]);
+        assert_eq!(citations[1].location, None);
+        let net = citations[2].location.as_ref().unwrap();
+        assert_eq!(net.view, View::Schematic);
+        assert!(net.uuids == [R1] || net.uuids == [R2]);
+        assert_eq!(citations[3].location, None);
+    }
+
     #[test]
     fn the_schema_requires_every_key() {
         let format = response_format();

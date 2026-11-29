@@ -261,9 +261,7 @@ export function AiReviewPanel({
     <section className="erc-panel" aria-label={TITLE}>
       <header className="erc-panel__header">
         <h2 className="erc-panel__title">{TITLE}</h2>
-        {done && stale && (
-          <span className="erc-panel__badge">Out of date</span>
-        )}
+        {done && stale && <span className="erc-panel__badge">Out of date</span>}
         <div className="erc-panel__actions">
           {settingsButton}
           {running ? (

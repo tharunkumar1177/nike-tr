@@ -1,0 +1,61 @@
+AI assistant wireframes (slice 10). ASCII, not to scale.
+
+1. AI Design Review panel, docked below the canvas in both views
+   (Tools > AI Design Review toggles it)
+
++-------------------------------- canvas -----------------------------------+
+| AI Design Review  [Out of date]          [AI Settings] [Run Review]  [x]  |
+| Reviewed by http://localhost:11434/v1: 3 findings.                        |
+| /!\ The design was too large to send whole; some parts and nets were ...  |
+| ERRORS (1) ---------------------------------------------------------------|
+| (x) The output is shorted to ground                                       |
+|     R3 ties /OUT directly to GND.                                         |
+|     [part R3] [net /OUT]                                                  |
+| WARNINGS (1) -------------------------------------------------------------|
+| (!) ...                                                                   |
+| SUGGESTIONS (1) ----------------------------------------------------------|
+| (i) Add bulk capacitance near U1                                          |
+|     [part U1 - disabled: not found in the current design]                 |
++---------------------------------------------------------------------------+
+  Clicking a chip switches to its view and centers the item.
+  States: idle (intro, "Sends to <endpoint>", Run Review), unconfigured
+  (Open AI Settings), running (status + Cancel), cancelled, failed (message,
+  detail, Run Review or AI Settings), done.
+
+2. AI explanation panel (Explain in the ERC/DRC panel header for the selected
+   violation, or in the Simulation panel header after a failed run)
+
++---------------------------------------------------------------------------+
+| Explain: Pin not connected                    [Stop|Ask Again] [Copy] [x] |
+| (notice) Explanation stopped. | (alert) message, detail, [AI Settings]    |
+| Pin 2 of R1 is not connected to anything. KiCad's pin_not_connected rule  |
+| ... text appends as ai-chunk events arrive, pre-wrapped, follows the end  |
+| unless the user scrolled up ...                                           |
++---------------------------------------------------------------------------+
+
+3. AI Settings dialog (Tools > AI Settings..., also without a project)
+
++ AI Settings -------------------------------------------------------------+
+| Endpoint                                                                 |
+|   Endpoint URL  [ http://localhost:11434/v1                           ]  |
+|   An OpenAI-compatible URL. It must use HTTPS unless the server runs ... |
+|   [Use Ollama] [Use LM Studio]                                           |
+|   Model         [ llama3.2                     (list after a test)    ]  |
+| API key                                                                  |
+|   API key       [ ********                ] [Save Key]                   |
+|   A key is saved for this endpoint.  [Clear Key]                         |
+| Design reviews and explanations send the project's parts, nets, and ...  |
+| You allowed sending project data to this endpoint.                       |
+| [Test Connection]  Connected. The server lists 12 models.                |
+|                                                       [Close]  [Save]    |
++--------------------------------------------------------------------------+
+
+4. Consent dialog, before the first project request to an endpoint
+
++ Share Project Data? -----------------------------------------------------+
+| Tron will send this project's parts, nets, and ERC and DRC results to:   |
+| http://localhost:11434/v1                                                |
+| Your API key is only used to sign in to this endpoint. You are asked     |
+| once for each endpoint.                                                  |
+|                                       [Cancel]  [Allow and Continue]     |
++--------------------------------------------------------------------------+

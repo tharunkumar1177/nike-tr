@@ -268,9 +268,7 @@ export function AiSettingsDialog({ onClose }: AiSettingsDialogProps) {
             </div>
             {keySaved ? (
               <div className="field__row">
-                <p className="field__hint">
-                  A key is saved for this endpoint.
-                </p>
+                <p className="field__hint">A key is saved for this endpoint.</p>
                 <button type="button" className="button" onClick={clearKey}>
                   Clear Key
                 </button>
