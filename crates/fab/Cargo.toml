@@ -1,0 +1,24 @@
+# Fabrication output: Gerber, Excellon, bill of materials, and pick and place files.
+[package]
+name = "tron-fab"
+description = "Fabrication output writers for Tron boards"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tron_fab"
+
+[dependencies]
+tron-core = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+gerber_parser = { workspace = true }
+gerber-types = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true }
+
+[lints.rust]
+unsafe_code = "forbid"

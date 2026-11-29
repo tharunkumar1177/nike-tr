@@ -1,5 +1,6 @@
 mod board;
 mod error;
+mod fab;
 mod ipc;
 mod library;
 mod routing;
@@ -86,6 +87,9 @@ pub fn run() {
             ipc::fill_zones,
             ipc::unfill_zones,
             ipc::run_drc,
+            fab::check_fabrication_readiness,
+            fab::export_fabrication,
+            fab::open_folder,
             ipc::list_recent_projects,
             ipc::remove_recent_project,
             ipc::close_window,

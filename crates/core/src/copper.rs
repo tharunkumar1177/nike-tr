@@ -108,6 +108,9 @@ pub struct PadCopper {
     pub shape: Shape,
     /// Hole width and height, when the pad has one.
     pub drill: Option<(Nm, Nm)>,
+    /// The pad's layers that aren't copper, such as `F.Mask`, `F.Paste`, or `*.Mask`, as
+    /// the file names them.
+    pub technical: Vec<String>,
 }
 
 /// Which item a piece of copper belongs to.
@@ -268,10 +271,16 @@ fn read_pad(footprint: &Footprint, node: &SExpr) -> Option<PadCopper> {
         }
         _ => Shape::polygon(rectangle(center, size.0, size.1, rotation)),
     };
-    let layers = match node.child("layers") {
-        Some(layers) => LayerSet::named(layers.args().iter().filter_map(SExpr::text)),
-        None => LayerSet::EMPTY,
-    };
+    let names: Vec<&str> = node
+        .child("layers")
+        .map(|layers| layers.args().iter().filter_map(SExpr::text).collect())
+        .unwrap_or_default();
+    let layers = LayerSet::named(names.iter().copied());
+    let technical = names
+        .iter()
+        .filter(|name| !name.ends_with(".Cu"))
+        .map(|name| (*name).to_owned())
+        .collect();
     Some(PadCopper {
         footprint: footprint.uuid,
         reference: footprint.reference.clone(),
@@ -285,6 +294,7 @@ fn read_pad(footprint: &Footprint, node: &SExpr) -> Option<PadCopper> {
         rotation,
         shape,
         drill: node.child("drill").and_then(drill_size),
+        technical,
     })
 }
 
@@ -365,6 +375,8 @@ mod tests {
         assert_eq!(pads[0].shape.radius, Nm(150_000));
         assert_eq!(pads[0].layers, LayerSet(1));
         assert_eq!(pads[0].net.as_deref(), Some("A"));
+        assert_eq!(pads[0].technical, ["F.Mask"]);
+        assert!(pads[1].technical.is_empty());
         assert_eq!(pads[1].net.as_deref(), Some("B"));
         assert_eq!(pads[1].kind, PadKind::ThroughHole);
         assert_eq!(pads[1].drill, Some((Nm(600_000), Nm(600_000))));

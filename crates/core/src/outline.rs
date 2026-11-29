@@ -152,9 +152,9 @@ pub fn inside_board(point: Point, loops: &[Vec<Point>]) -> bool {
     inside % 2 == 1
 }
 
-/// The points along one `Edge.Cuts` graphic, from its start. Closed shapes don't repeat
-/// their first point.
-fn graphic_path(shape: &OutlineShape) -> Vec<Point> {
+/// The points along one graphic, from its start, with arcs and circles split into chords
+/// within [`CURVE_TOLERANCE`]. Closed shapes don't repeat their first point.
+pub fn graphic_path(shape: &OutlineShape) -> Vec<Point> {
     match *shape {
         OutlineShape::Line { start, end } => vec![start, end],
         OutlineShape::Arc { start, mid, end } => arc_path(start, mid, end),
