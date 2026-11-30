@@ -80,7 +80,9 @@ function ViolationList({ violations }: { violations: DrcViolation[] }) {
   const idPrefix = useId();
   if (violations.length === 0) {
     return (
-      <p className="modal__message"><CheckIcon /> {NO_VIOLATIONS}</p>
+      <p className="modal__message">
+        <CheckIcon /> {NO_VIOLATIONS}
+      </p>
     );
   }
   return (
@@ -175,7 +177,9 @@ function RunningScreen({
   const elapsed = formatElapsed(autoroute.elapsedSeconds);
   return (
     <>
-      <p className="autoroute__phase">{phaseLabel(phase)} · {elapsed}</p>
+      <p className="autoroute__phase">
+        {phaseLabel(phase)} · {elapsed}
+      </p>
       <progress
         className="autoroute__progress"
         aria-label="Autorouting progress"

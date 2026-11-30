@@ -120,7 +120,7 @@ impl Node {
 
     /// The scope's first child scope named `name`.
     fn child(&self, name: &str) -> Option<&Node> {
-        self.children(name).next()
+        self.items().iter().find(|node| node.head() == Some(name))
     }
 }
 

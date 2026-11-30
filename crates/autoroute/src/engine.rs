@@ -78,7 +78,11 @@ impl Settings {
         };
         check(self.max_passes, &MAX_PASSES, "Passes")?;
         check(self.max_threads, &MAX_THREADS, "Threads")?;
-        check(self.timeout_minutes, &TIMEOUT_MINUTES, "The time limit in minutes")
+        check(
+            self.timeout_minutes,
+            &TIMEOUT_MINUTES,
+            "The time limit in minutes",
+        )
     }
 }
 
@@ -354,8 +358,7 @@ pub fn run(
     let text = fs::read_to_string(&files.ses).map_err(io)?;
     let session = ses::parse(&text);
     let session = session.map_err(|error| failed(&error.to_string()))?;
-    let timed_out = fs::read_to_string(&files.result)
-        .is_ok_and(|text| text.contains("TIMED_OUT"));
+    let timed_out = fs::read_to_string(&files.result).is_ok_and(|text| text.contains("TIMED_OUT"));
     Ok(Outcome { session, timed_out })
 }
 

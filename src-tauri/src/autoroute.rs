@@ -347,7 +347,10 @@ mod tests {
         });
         assert_eq!(error.kind, AppErrorKind::AutorouteFailed);
         assert_eq!(error.message, "The autorouter stopped with an error.");
-        assert_eq!(error.detail.as_deref(), Some("ERROR board.dsn: unexpected token"));
+        assert_eq!(
+            error.detail.as_deref(),
+            Some("ERROR board.dsn: unexpected token")
+        );
         let json = serde_json::to_value(stale()).unwrap();
         assert_eq!(json["kind"], "autorouteStale");
         let spawn = AppError::from(EngineError::Spawn("access denied".to_owned()));

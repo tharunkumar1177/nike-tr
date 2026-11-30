@@ -208,9 +208,8 @@ fn a_session_that_drops_a_pre_route_is_refused() {
     let without_via = PARTIAL_SESSION.replace("150000 -150000", "160000 -150000");
     for text in [without_track, without_via] {
         let dropped = parse(&text).map_err(|error| error.to_string());
-        let dropped = dropped.and_then(|dropped| {
-            routing(board, &export, &dropped, &mut Uuid::new_v4).map(|_| ())
-        });
+        let dropped = dropped
+            .and_then(|dropped| routing(board, &export, &dropped, &mut Uuid::new_v4).map(|_| ()));
         assert!(dropped.is_err(), "{text}");
     }
 }

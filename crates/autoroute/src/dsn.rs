@@ -418,7 +418,10 @@ impl Writer<'_> {
         self.line("(string_quote \")");
         self.line("(space_in_quoted_tokens on)");
         self.line("(host_cad \"Tron\")");
-        self.line(&format!("(host_version {})", quoted(env!("CARGO_PKG_VERSION"))));
+        self.line(&format!(
+            "(host_version {})",
+            quoted(env!("CARGO_PKG_VERSION"))
+        ));
         self.close();
     }
 
@@ -484,7 +487,9 @@ impl Writer<'_> {
         for footprint in footprints {
             let image = quoted(&footprint.image);
             let component = &footprint.component;
-            self.line(&format!("(component {image} (place {component} 0 0 front 0))"));
+            self.line(&format!(
+                "(component {image} (place {component} 0 0 front 0))"
+            ));
         }
         self.close();
     }
