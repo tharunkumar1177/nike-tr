@@ -1,0 +1,74 @@
+Autoroute dialog - wireframes (slice 12)
+=========================================
+
+Opened from Tools > Autoroute... (needs an open project). The run lives in the
+app, not the dialog: closing the dialog while it runs only hides it, the status
+bar shows "Autorouting: <phase> m:ss", and the menu item reopens it.
+
+1. Preflight (board can't be routed yet)
+----------------------------------------
+
++-- Autoroute ----------------------------------+
+| The board has no footprints. Run Tools >      |
+| Update Board from Schematic first.            |
+|                                     [Close]   |
++-----------------------------------------------+
+
+  Also: no outline, or every connection already routed.
+
+2. Settings (idle)
+------------------
+
++-- Autoroute ----------------------------------+
+| RUN LIMITS                                    |
+| Maximum passes        [ 100   ]   1 to 1000   |
+| Threads               [ 4     ]   1 to CPUs   |
+|                       This computer has 8 CPUs.|
+| Time limit (minutes)  [ 10    ]   1 to 120    |
+| Limits apply to the next run only and aren't  |
+| saved.                                        |
+|                             [Close] [Start]   |
++-----------------------------------------------+
+
+  An out-of-range field shows "Enter a whole number from 1 to N." and Start
+  is disabled.
+
+3. Running
+----------
+
++-- Autoroute ----------------------------------+
+| ROUTING · 2:31                                |
+| [=========== indeterminate progress ========] |
+| +-- Router log (scrolls, newest last) ------+ |
+| | Resolved 14 of 38 nets                    | |
+| | Pass 3: 2 unrouted                        | |
+| +-------------------------------------------+ |
+|                 [Close] [Cancel Autorouting]  |
++-----------------------------------------------+
+
+4. Done (routes already applied as one undo step "Apply Autorouting")
+---------------------------------------------------------------------
+
++-- Autoroute ----------------------------------+
+| Added 214 tracks and 63 vias in 4:12.         |
+| 1 connection still to route.                  |
+| (warning) The time limit ran out, so some     |
+| connections may be unrouted.                  |
+| +-- Warnings (1) ---------------------------+ |
+| | ! GND is not connected to R1 pad 1   F.Cu | |
+| +-------------------------------------------+ |
+| [Show in DRC Panel]  [Run Again] [Discard] [Keep] |
++-----------------------------------------------+
+
+  Discard undoes the run. It is disabled, with "The board changed after this
+  run. Use Edit > Undo to remove its routes.", once another edit is on top.
+  With no violations: "No design rule violations." and no DRC button.
+
+5. Cancelled / stale / failed
+-----------------------------
+
+  Cancelled: "Autorouting cancelled. The board was not changed."
+  Stale:     "The board changed while it was being autorouted, so the result
+             was discarded." (warning)
+  Failed:    alert with the message and the router's log as detail.
+  Each offers [Run Again] [Close].

@@ -1,4 +1,5 @@
 mod ai;
+mod autoroute;
 mod board;
 mod error;
 mod fab;
@@ -17,6 +18,7 @@ pub fn run() {
         .manage(ipc::AppState::default())
         .manage(sim::SimState::default())
         .manage(ai::AiState::default())
+        .manage(autoroute::AutorouteState::default())
         .setup(|app| {
             let handle = app.handle();
             let (menu, handles) = shell::build_menu(handle)?;
@@ -89,6 +91,8 @@ pub fn run() {
             ipc::fill_zones,
             ipc::unfill_zones,
             ipc::run_drc,
+            autoroute::start_autorouting,
+            autoroute::cancel_autorouting,
             fab::check_fabrication_readiness,
             fab::export_fabrication,
             fab::open_folder,

@@ -53,6 +53,7 @@ pub const ADD_ZONE_LABEL: &str = "Add Zone";
 pub const EDIT_ZONE_LABEL: &str = "Edit Zone";
 pub const FILL_ZONES_LABEL: &str = "Fill All Zones";
 pub const UNFILL_ZONES_LABEL: &str = "Unfill All Zones";
+pub const AUTOROUTE_LABEL: &str = "Apply Autorouting";
 /// The longest field value, such as a datasheet URL.
 pub const MAX_FIELD_VALUE_CHARS: usize = 4096;
 
@@ -1420,6 +1421,43 @@ impl Session {
         self.execute(Command::EditBoard {
             label: label.to_owned(),
             removed,
+            inserted,
+        })
+    }
+
+    /// Adds the `tracks` and `vias` the autorouter returns to the board in one undo step.
+    /// Zones that were filled are filled again around the new copper in the same step.
+    /// Fails when they don't pass [`route::check_routing`]; the board is then unchanged.
+    pub fn apply_routing(&mut self, tracks: &[Track], vias: &[Via]) -> Result<Changes, CoreError> {
+        let board = self.project.board();
+        route::check_routing(board, tracks, vias).map_err(CoreError::InvalidEdit)?;
+        let refill = board.zones().iter().any(|zone| !zone.fills.is_empty());
+        self.batch(AUTOROUTE_LABEL, |session| {
+            session.add_routes(tracks, vias);
+            if refill {
+                session.fill_zones();
+            }
+            Ok(())
+        })
+    }
+
+    /// Adds `tracks` and `vias` where KiCad writes routes, as one undo step.
+    fn add_routes(&mut self, tracks: &[Track], vias: &[Via]) -> Changes {
+        let first = self.project.board().route_insert_index();
+        let nodes = tracks
+            .iter()
+            .map(Track::to_node)
+            .chain(vias.iter().map(Via::to_node));
+        let inserted: NodeEdits = nodes
+            .enumerate()
+            .map(|(offset, node)| (first + offset, node))
+            .collect();
+        if inserted.is_empty() {
+            return Changes::default();
+        }
+        self.execute(Command::EditBoard {
+            label: AUTOROUTE_LABEL.to_owned(),
+            removed: Vec::new(),
             inserted,
         })
     }

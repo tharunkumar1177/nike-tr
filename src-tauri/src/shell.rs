@@ -118,6 +118,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         None,
         false,
     )?;
+    let autoroute = item(app, "autoroute", "Auto&route...", None, false)?;
     let fill_zones = item(app, "fill-zones", "&Fill All Zones", None, false)?;
     let unfill_zones = item(app, "unfill-zones", "U&nfill All Zones", None, false)?;
     let annotate_schematic = item(
@@ -189,6 +190,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
         .item(&layer_stackup)
         .item(&design_rules)
         .item(&rules_checker)
+        .item(&autoroute)
         .item(&fill_zones)
         .item(&unfill_zones)
         .separator()
@@ -228,6 +230,7 @@ pub fn build_menu(app: &AppHandle) -> tauri::Result<(Menu<Wry>, MenuHandles)> {
             layer_stackup,
             design_rules,
             rules_checker,
+            autoroute,
             fill_zones,
             unfill_zones,
             annotate_schematic,

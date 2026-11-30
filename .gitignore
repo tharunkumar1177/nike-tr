@@ -4,6 +4,7 @@ node_modules/
 dist/
 target/
 src-tauri/gen/
+src-tauri/resources/
 src-tauri/icons/
 *.log
 .env

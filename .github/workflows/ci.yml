@@ -22,6 +22,10 @@ env:
   NGSPICE_COPYING_SHA256: 53e838832e7c00598bb86602a99f9644ba2060e19be209b52e60adb2c8eb6f77
   LIBOMP_LICENSE_URL: https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-15.0.7/openmp/LICENSE.TXT
   LIBOMP_LICENSE_SHA256: fdad1758a9e1f9d5a81e18879b3406772115edc92c24bfa36b70c654f325e8e4
+  FREEROUTING_URL: https://github.com/freerouting/freerouting/releases/download/v2.6.0/freerouting-cli-2.6.0-windows-x64.zip
+  FREEROUTING_SHA256: 2a93b1521468a2c8f27dadd2ac891b831448968e1ab8d5d3cf390d73b7fec263
+  FREEROUTING_LICENSE_URL: https://raw.githubusercontent.com/freerouting/freerouting/v2.6.0/LICENSE
+  FREEROUTING_LICENSE_SHA256: e1c0ad728983d8a57335e52cf1064f1affd1d454173d8cebd3ed8b4a72b48704
 
 jobs:
   lockfiles:
@@ -216,8 +220,31 @@ jobs:
           echo "TRON_NGSPICE=$(cygpath --windows "$dll")" >> "$GITHUB_ENV"
           cygpath --windows "$(dirname "$dll")" >> "$GITHUB_PATH"
 
+      - name: Download freerouting
+        id: freerouting
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          curl --fail --location --silent --show-error --retry 5 --retry-all-errors \
+            --output "$RUNNER_TEMP/freerouting.zip" "$FREEROUTING_URL"
+          actual="$(sha256sum < "$RUNNER_TEMP/freerouting.zip" | cut -d ' ' -f 1)"
+          echo "freerouting archive SHA-256: $actual"
+          if [ "$actual" != "$FREEROUTING_SHA256" ]; then
+            7z l "$RUNNER_TEMP/freerouting.zip"
+            echo "::error::The freerouting archive's SHA-256 is $actual, not the pinned FREEROUTING_SHA256."
+            exit 1
+          fi
+          7z x -y -o"$RUNNER_TEMP/freerouting" "$RUNNER_TEMP/freerouting.zip" > /dev/null
+          exe="$RUNNER_TEMP/freerouting/freerouting-cli.exe"
+          if [ ! -f "$exe" ]; then
+            find "$RUNNER_TEMP/freerouting" -maxdepth 3
+            echo "::error::freerouting-cli.exe is not at the root of the archive."
+            exit 1
+          fi
+          echo "TRON_FREEROUTING=$(cygpath --windows "$exe")" >> "$GITHUB_ENV"
+
       - name: Test
-        if: ${{ !cancelled() && steps.icons.outcome == 'success' && steps.ngspice.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.icons.outcome == 'success' && steps.ngspice.outcome == 'success' && steps.freerouting.outcome == 'success' }}
         run: cargo test --workspace --locked --no-fail-fast
 
       - name: Check generated IPC bindings
@@ -310,6 +337,44 @@ jobs:
           cp "$RUNNER_TEMP/COPYING" "$RUNNER_TEMP/LICENSE-libomp.txt" "$staged/"
           find "$staged" -type f
 
+      - name: Stage freerouting resources
+        shell: bash
+        run: |
+          mismatched=false
+          fetch() {
+            curl --fail --location --silent --show-error --retry 5 --retry-all-errors --output "$2" "$1"
+            actual="$(sha256sum < "$2" | cut -d ' ' -f 1)"
+            echo "SHA-256 of $1: $actual"
+            if [ "$actual" != "$3" ]; then
+              head -c 300 "$2"; echo
+              echo "::error::$1 has SHA-256 $actual, not the pinned $4."
+              mismatched=true
+            fi
+          }
+          fetch "$FREEROUTING_URL" "$RUNNER_TEMP/freerouting.zip" "$FREEROUTING_SHA256" FREEROUTING_SHA256
+          fetch "$FREEROUTING_LICENSE_URL" "$RUNNER_TEMP/LICENSE" "$FREEROUTING_LICENSE_SHA256" FREEROUTING_LICENSE_SHA256
+          if [ "$mismatched" = true ]; then
+            exit 1
+          fi
+          if ! grep -q "GNU GENERAL PUBLIC LICENSE" "$RUNNER_TEMP/LICENSE"; then
+            echo "::error::The freerouting LICENSE download is not the GPL text."
+            exit 1
+          fi
+          7z x -y -o"$RUNNER_TEMP/freerouting" "$RUNNER_TEMP/freerouting.zip" > /dev/null
+          staged=src-tauri/resources/freerouting
+          mkdir -p "$staged"
+          cp "$RUNNER_TEMP/freerouting/freerouting-cli.exe" "$RUNNER_TEMP/LICENSE" "$staged/"
+          {
+            echo "freerouting 2.6.0 command-line build, unmodified, from"
+            echo "$FREEROUTING_URL"
+            echo
+            echo "freerouting is free software under the GNU General Public License version 3,"
+            echo "in LICENSE beside this file. Its source code is at"
+            echo "https://github.com/freerouting/freerouting/tree/v2.6.0"
+            echo "Tron runs it as a separate program and is not a derivative of it."
+          } > "$staged/SOURCE.txt"
+          find "$staged" -type f
+
       - name: Build installers
         run: npx tauri build --ci --config src-tauri/tauri.bundle.conf.json -- --locked
 
@@ -320,6 +385,17 @@ jobs:
             if [ ! -f "target/release/ngspice/$file" ]; then
               find target/release -maxdepth 3 -path '*ngspice*'
               echo "::error::The build did not place ngspice/$file beside the app."
+              exit 1
+            fi
+          done
+
+      - name: Check bundled freerouting
+        shell: bash
+        run: |
+          for file in freerouting-cli.exe LICENSE SOURCE.txt; do
+            if [ ! -f "target/release/freerouting/$file" ]; then
+              find target/release -maxdepth 3 -path '*freerouting*'
+              echo "::error::The build did not place freerouting/$file beside the app."
               exit 1
             fi
           done

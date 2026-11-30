@@ -1,0 +1,22 @@
+# Autorouting: Specctra DSN export, the freerouting child process, and SES import.
+[package]
+name = "tron-autoroute"
+description = "Autorouting for Tron boards through the freerouting engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "tron_autoroute"
+
+[dependencies]
+tron-core = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[lints.rust]
+unsafe_code = "forbid"

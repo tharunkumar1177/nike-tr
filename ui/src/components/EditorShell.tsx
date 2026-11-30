@@ -157,6 +157,10 @@ interface EditorShellProps {
   ercTicket: number;
   /** Counts Design Rules Checker menu requests; each toggles the panel. */
   drcTicket: number;
+  /** Counts requests to show the DRC panel; each opens it and checks again. */
+  drcShowTicket: number;
+  /** Work running in the background, shown in the status bar. */
+  activity: string | null;
   /** A zone outline was closed; asks for the new zone's settings. */
   onAddZone: (outline: Xy[], layer: string) => void;
   onEditZone: (zone: BoardZone) => void;
@@ -200,6 +204,8 @@ export function EditorShell({
   annotateTicket,
   ercTicket,
   drcTicket,
+  drcShowTicket,
+  activity,
   onAddZone,
   onEditZone,
   onFillZones,
@@ -244,6 +250,7 @@ export function EditorShell({
   const [routeMode, setRouteMode] = useState(false);
   const [zoneMode, setZoneMode] = useState(false);
   const drcTicketRef = useRef(drcTicket);
+  const drcShowTicketRef = useRef(drcShowTicket);
   const [drcOpen, setDrcOpen] = useState(false);
   const [drcResults, setDrcResults] =
     useState<CheckResults<DrcViolation> | null>(null);
@@ -340,6 +347,15 @@ export function EditorShell({
     drcTicketRef.current = drcTicket;
     setDrcOpen((open) => !open);
   }, [drcTicket]);
+
+  useEffect(() => {
+    if (drcShowTicket === drcShowTicketRef.current) {
+      return;
+    }
+    drcShowTicketRef.current = drcShowTicket;
+    setDrcOpen(true);
+    runDrcRef.current();
+  }, [drcShowTicket]);
 
   useEffect(() => {
     // After the first run, an open panel checks the board again after each edit.
@@ -1116,6 +1132,7 @@ export function EditorShell({
         zoomLabel={zoomLabel}
         hint={hint}
         layer={board ? shownLayer : null}
+        activity={activity}
       />
       {consent && (
         <AiConsentDialog

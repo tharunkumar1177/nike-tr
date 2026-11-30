@@ -1,7 +1,8 @@
 {
   "bundle": {
     "resources": {
-      "resources/ngspice/": "ngspice/"
+      "resources/ngspice/": "ngspice/",
+      "resources/freerouting/": "freerouting/"
     }
   }
 }
