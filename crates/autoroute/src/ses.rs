@@ -331,12 +331,13 @@ fn read_net(node: &Node, scale: Scale) -> Result<SesNet, SesError> {
         let [layer, width, coordinates @ ..] = words.as_slice() else {
             return Err(SesError::new("a wire has no layer or width."));
         };
-        let pairs = coordinates.chunks_exact(2);
-        if coordinates.len() < 4 || !pairs.remainder().is_empty() {
+        let (pairs, odd) = coordinates.as_chunks::<2>();
+        if coordinates.len() < 4 || !odd.is_empty() {
             return Err(SesError::new("a wire's path has an odd point."));
         }
         let points = pairs
-            .map(|pair| scale.point(pair[0], pair[1]))
+            .iter()
+            .map(|&[x, y]| scale.point(x, y))
             .collect::<Result<_, _>>()?;
         wires.push(SesWire {
             layer: (*layer).to_owned(),

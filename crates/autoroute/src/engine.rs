@@ -101,18 +101,23 @@ pub enum Phase {
     Importing,
 }
 
+/// Lowercased log text that starts each phase, in the wordings freerouting has used.
+const PHASE_MARKERS: [(&str, Phase); 6] = [
+    ("auto-routing stage started", Phase::Routing),
+    ("starting auto-routing", Phase::Routing),
+    ("starting autorouting", Phase::Routing),
+    ("optimization stage started", Phase::Optimizing),
+    ("starting route optimization", Phase::Optimizing),
+    ("saving output file", Phase::Saving),
+];
+
 /// The phase a router log line starts, if it starts one.
 pub fn phase_of(line: &str) -> Option<Phase> {
     let line = line.to_ascii_lowercase();
-    if line.contains("starting auto-routing") || line.contains("starting autorouting") {
-        Some(Phase::Routing)
-    } else if line.contains("starting route optimization") {
-        Some(Phase::Optimizing)
-    } else if line.contains("saving output file") {
-        Some(Phase::Saving)
-    } else {
-        None
-    }
+    PHASE_MARKERS
+        .iter()
+        .find(|(marker, _)| line.contains(marker))
+        .map(|&(_, phase)| phase)
 }
 
 /// A finished run.
@@ -437,6 +442,12 @@ mod tests {
         let line = "INFO Saving output file 'C:\\work\\board.ses'";
         assert_eq!(phase_of(line), Some(Phase::Saving));
         assert_eq!(phase_of("INFO Auto-routing pass #3 completed"), None);
+        let line = "INFO [6D7BC2] Auto-routing stage started on board 'b' with baseline";
+        assert_eq!(phase_of(line), Some(Phase::Routing));
+        let line = "INFO [6D7BC2] Optimization stage started on board 'b'.";
+        assert_eq!(phase_of(line), Some(Phase::Optimizing));
+        let line = "INFO [6D7BC2] Auto-routing stage completed: 0 unrouted";
+        assert_eq!(phase_of(line), None);
     }
 
     #[test]
