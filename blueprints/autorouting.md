@@ -6,9 +6,9 @@ The user can autoroute a placed board. Tron exports a Specctra DSN file, runs th
 
 ## Current verified status
 
-**Status:** Partial
+**Status:** Implemented
 
-Slice 12 is implemented on branch `slice-12-autorouting`; its CI verification is pending.
+Slice 12 is implemented, and its Rust and Vitest tests pass in CI on branch `slice-12-autorouting`, including a real freerouting 2.6.0 run on the reference board and the Windows installer build with freerouting bundled.
 
 ## Architecture dependencies
 
@@ -22,7 +22,7 @@ Slice 12 is implemented on branch `slice-12-autorouting`; its CI verification is
 ### Export, route, import
 
 - `crates/autoroute/src/dsn.rs` writes the board in the dialect KiCad's exporter writes for freerouting: micrometers at a resolution of 10, the Y axis up, and quoted names. Each footprint is its own image placed at the origin, with pins at their board positions, so nothing has to be unrotated on import. Pads are written as the copper DRC measures, rule areas and outline holes become keepouts, zones are left out, and existing tracks and vias are exported as protected wiring. A board with curved tracks is refused, since the router can't keep them.
-- `crates/autoroute/src/engine.rs` runs freerouting's command-line build headless in a working folder Tron owns, with the run's passes, threads, and timeout on its command line and its settings and data kept in that folder, not the user's profile. Log lines are passed on as progress and start phases. A cancelled run is stopped, and a run that outlives its timeout by a grace period is killed.
+- `crates/autoroute/src/engine.rs` runs freerouting's command-line build headless in a working folder Tron owns, with the run's passes, threads, and timeout on its command line and its settings and data kept in that folder, not the user's profile. Log lines are passed on as progress and start phases; freerouting 2.6.0 announces stages as "Auto-routing stage started" and "Optimization stage started", and older wordings are still read. A cancelled run is stopped, and a run that outlives its timeout by a grace period is killed.
 - `crates/autoroute/src/ses.rs` reads only the session's `routes`, rounding exact decimals to the nanometer and turning the Y axis back down. `import.rs` leaves out copper that only repeats a track or via already on the board, and refuses a session that doesn't return every protected item.
 - `Session::apply_routing` in `crates/core/src/session.rs` checks the routes with `route::check_routing` (layers, widths, via sizes, nets, and at most 100,000 of each) and adds them in one batch, "Apply Autorouting", refilling zones that were filled.
 
@@ -58,10 +58,10 @@ The imported routing is applied as a single undoable command. Review happens on 
 
 ## Acceptance or verification criteria
 
-- [ ] A DSN export of a reference board loads into freerouting, verified in CI. Covered by `freerouting_routes_the_reference_board_cleanly`; CI verification pending.
-- [ ] Importing the SES result produces a board that passes DRC. Covered by the same test; CI verification pending.
-- [ ] Unrouted nets are reported after import. Covered by the partial-session test and the dialog tests; CI verification pending.
-- [ ] Imported routes are one undo step, and failure, cancellation, or a changed board leave it untouched. Covered by `applied_routes_are_one_undo_step`, the refused-session test, and the dialog tests; CI verification pending.
+- [x] A DSN export of a reference board loads into freerouting, verified in CI by `freerouting_routes_the_reference_board_cleanly`.
+- [x] Importing the SES result produces a board that passes DRC. Verified by the same test.
+- [x] Unrouted nets are reported after import. Verified by the partial-session test and the dialog tests.
+- [x] Imported routes are one undo step, and failure, cancellation, or a changed board leave it untouched. Verified by `applied_routes_are_one_undo_step`, the refused-session test, and the dialog tests.
 
 ## Remaining gaps and unknowns
 
