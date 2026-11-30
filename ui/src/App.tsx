@@ -18,9 +18,11 @@ import type { ProjectSnapshot } from "./bindings/ProjectSnapshot";
 import type { RecentProject } from "./bindings/RecentProject";
 import type { Xy } from "./bindings/Xy";
 import type { ZoneProperties } from "./bindings/ZoneProperties";
+import { formatElapsed, phaseLabel } from "./autoroute";
 import { fitBoard } from "./board";
 import { copperLayerNames } from "./boardSetup";
 import { AiSettingsDialog } from "./components/AiSettingsDialog";
+import { AutorouteDialog } from "./components/AutorouteDialog";
 import { BoardOutlineDialog } from "./components/BoardOutlineDialog";
 import { BoardUpdateDialog } from "./components/BoardUpdateDialog";
 import { DesignRulesDialog } from "./components/DesignRulesDialog";
@@ -68,6 +70,7 @@ import {
   unfillZones,
 } from "./ipc";
 import { parentDirectory } from "./paths";
+import { useAutoroute } from "./useAutoroute";
 import { useLibraryStatus } from "./useLibraryStatus";
 import { useProjectDocument } from "./useProjectDocument";
 import {
@@ -99,6 +102,7 @@ type ModalState =
   | { type: "designRules" }
   | { type: "fabrication" }
   | { type: "aiSettings" }
+  | { type: "autoroute" }
   /** Adds a zone on a drawn outline, or edits `zone` when it is set. */
   | { type: "zone"; zone: BoardZone | null; outline: Xy[]; layer: string }
   | { type: "unsaved"; next: LeaveAction }
@@ -132,11 +136,15 @@ export function App() {
   const [annotateTicket, setAnnotateTicket] = useState(0);
   const [ercTicket, setErcTicket] = useState(0);
   const [drcTicket, setDrcTicket] = useState(0);
+  const [drcShowTicket, setDrcShowTicket] = useState(0);
   const [simulationTicket, setSimulationTicket] = useState(0);
   const [aiReviewTicket, setAiReviewTicket] = useState(0);
   const [aiGenerateTicket, setAiGenerateTicket] = useState(0);
   const [aiSettingsVersion, setAiSettingsVersion] = useState(0);
   const libraryOffered = useRef(false);
+  const autoroute = useAutoroute(project?.directory ?? null, () =>
+    setView("board"),
+  );
   const closeLibraryDialog = useCallback(() => setLibraryDialogOpen(false), []);
 
   useEffect(() => {
@@ -636,6 +644,9 @@ export function App() {
         setView("board");
         setDrcTicket((ticket) => ticket + 1);
         return;
+      case "autoroute":
+        setModal({ type: "autoroute" });
+        return;
       case "fill-zones":
         void refillZones(true);
         return;
@@ -794,6 +805,24 @@ export function App() {
             }}
           />
         );
+      case "autoroute":
+        return project ? (
+          <AutorouteDialog
+            autoroute={autoroute}
+            project={project}
+            onDiscard={() => {
+              setModal(null);
+              autoroute.reset();
+              void runHistory(undo, "Couldn't undo");
+            }}
+            onShowViolations={() => {
+              setModal(null);
+              setView("board");
+              setDrcShowTicket((ticket) => ticket + 1);
+            }}
+            onClose={dismiss}
+          />
+        ) : null;
       case "zone":
         return project ? (
           <ZoneDialog
@@ -834,6 +863,13 @@ export function App() {
         );
       }
     }
+  }
+
+  const { run } = autoroute;
+  let autorouteActivity: string | null = null;
+  if (run.status === "running" && modal?.type !== "autoroute") {
+    const elapsed = formatElapsed(autoroute.elapsedSeconds);
+    autorouteActivity = `Autorouting: ${phaseLabel(run.phase)} ${elapsed}`;
   }
 
   let content: ReactNode;
@@ -891,6 +927,8 @@ export function App() {
         annotateTicket={annotateTicket}
         ercTicket={ercTicket}
         drcTicket={drcTicket}
+        drcShowTicket={drcShowTicket}
+        activity={autorouteActivity}
         onAddZone={(outline, layer) =>
           setModal({ type: "zone", zone: null, outline, layer })
         }

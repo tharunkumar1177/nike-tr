@@ -4824,6 +4824,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tron-autoroute"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "tron-core",
+ "uuid",
+]
+
+[[package]]
 name = "tron-core"
 version = "0.1.0"
 dependencies = [
@@ -4854,6 +4863,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tron-ai",
+ "tron-autoroute",
  "tron-core",
  "tron-fab",
  "tron-library",

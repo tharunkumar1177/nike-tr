@@ -80,6 +80,16 @@ pub enum AppErrorKind {
     AiCancelled,
     /// The schematic changed after the circuit was generated, or the circuit is gone.
     AiCandidateStale,
+    /// The bundled freerouting autorouter could not be found.
+    AutorouteEngineNotFound,
+    /// Autorouting is already running.
+    AutorouteRunning,
+    /// Autorouting was cancelled.
+    AutorouteCancelled,
+    /// The board can't be autorouted, or the autorouter failed; the detail is its log.
+    AutorouteFailed,
+    /// The board changed while it was being autorouted, so the result was discarded.
+    AutorouteStale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

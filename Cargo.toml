@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["crates/ai", "crates/core", "crates/fab", "crates/library", "crates/sim", "src-tauri"]
+members = [
+    "crates/ai",
+    "crates/autoroute",
+    "crates/core",
+    "crates/fab",
+    "crates/library",
+    "crates/sim",
+    "src-tauri",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -32,6 +40,7 @@ ts-rs = "12.0.1"
 uuid = "1.28.0"
 zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tron-ai = { path = "crates/ai" }
+tron-autoroute = { path = "crates/autoroute" }
 tron-core = { path = "crates/core" }
 tron-fab = { path = "crates/fab" }
 tron-library = { path = "crates/library" }

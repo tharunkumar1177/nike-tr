@@ -644,6 +644,68 @@ fn check_route(board: &Board, request: &RouteRequest) -> Result<(), String> {
     Ok(())
 }
 
+/// The most tracks, and separately the most vias, one routing import can add.
+pub const MAX_ROUTING_ITEMS: usize = 100_000;
+
+/// Checks tracks and vias made outside the route tool, such as by the autorouter, against
+/// `board`. Unlike an interactive route they may run at any angle and needn't join. Fails
+/// with a message for the user when there are too many, a track has no length or leaves
+/// KiCad's range, a layer, width, via size, or net doesn't fit the board, or a via joins
+/// a layer to itself.
+pub fn check_routing(board: &Board, tracks: &[Track], vias: &[Via]) -> Result<(), String> {
+    if tracks.len() > MAX_ROUTING_ITEMS || vias.len() > MAX_ROUTING_ITEMS {
+        return Err(format!(
+            "Routing can add at most {MAX_ROUTING_ITEMS} tracks and {MAX_ROUTING_ITEMS} vias."
+        ));
+    }
+    let copper = board.copper_layer_names();
+    let nets = board_nets(board);
+    let known_net = |net: &Option<String>| net.as_ref().is_none_or(|net| nets.contains(net));
+    for track in tracks {
+        if !copper.contains(&track.layer) {
+            return Err(format!("The board has no {} layer.", track.layer));
+        }
+        if !in_range(track.start) || !in_range(track.end) {
+            return Err("A track leaves the area KiCad boards can hold.".to_owned());
+        }
+        if track.start == track.end {
+            return Err("A track has no length.".to_owned());
+        }
+        if track.width.0 <= 0 || track.width > MAX_RULE {
+            return Err("The track width must be greater than 0 and at most 25 mm.".to_owned());
+        }
+        if !known_net(&track.net) {
+            let net = track.net.as_deref().unwrap_or_default();
+            return Err(format!("The board has no net named {net}."));
+        }
+    }
+    for via in vias {
+        let (first, last) = &via.layers;
+        if !copper.contains(first) || !copper.contains(last) || first == last {
+            return Err(format!("A via can't join {first} to {last} on this board."));
+        }
+        if !in_range(via.position) {
+            return Err("A via leaves the area KiCad boards can hold.".to_owned());
+        }
+        if via.drill.0 <= 0 || via.drill >= via.size || via.size > MAX_RULE {
+            return Err("The via drill must be positive and smaller than the via.".to_owned());
+        }
+        if !known_net(&via.net) {
+            let net = via.net.as_deref().unwrap_or_default();
+            return Err(format!("The board has no net named {net}."));
+        }
+    }
+    Ok(())
+}
+
+impl Board {
+    /// Whether the board has curved tracks, top-level `(arc ...)` items, which Tron passes
+    /// through without reading.
+    pub fn has_track_arcs(&self) -> bool {
+        self.items().iter().any(|item| item.head() == Some("arc"))
+    }
+}
+
 /// Whether `point` lies in KiCad's 32-bit nanometer range.
 fn in_range(point: Point) -> bool {
     point.x.abs() <= MAX_COORDINATE && point.y.abs() <= MAX_COORDINATE

@@ -28,6 +28,7 @@ tauri-plugin-dialog = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 tron-ai = { workspace = true }
+tron-autoroute = { workspace = true }
 tron-core = { workspace = true }
 tron-fab = { workspace = true }
 tron-library = { workspace = true }

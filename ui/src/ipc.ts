@@ -10,6 +10,8 @@ import type { AiTopic } from "./bindings/AiTopic";
 import type { AnalysisSettings } from "./bindings/AnalysisSettings";
 import type { AppErrorKind } from "./bindings/AppErrorKind";
 import type { AppInfo } from "./bindings/AppInfo";
+import type { AutorouteResult } from "./bindings/AutorouteResult";
+import type { AutorouteSettings } from "./bindings/AutorouteSettings";
 import type { BoardDesignRules } from "./bindings/BoardDesignRules";
 import type { BoardUpdateReview } from "./bindings/BoardUpdateReview";
 import type { BoardUpdateSettings } from "./bindings/BoardUpdateSettings";
@@ -348,6 +350,24 @@ export function unfillZones(): Promise<void> {
 /** Runs the design rules check: violations sorted by rule. */
 export function runDrc(): Promise<DrcViolation[]> {
   return invoke<DrcViolation[]>("run_drc");
+}
+
+/** Emitted as an autorouting run moves on, with each line of the router's log. */
+export const AUTOROUTE_PROGRESS_EVENT = "autoroute-progress";
+
+/**
+ * Routes the board with the bundled autorouter and adds its routes as one
+ * undo step. Fails with `autorouteStale` if the board changes meanwhile.
+ */
+export function startAutorouting(
+  settings: AutorouteSettings,
+): Promise<AutorouteResult> {
+  return invoke<AutorouteResult>("start_autorouting", { settings });
+}
+
+/** Stops the autorouting run in progress, leaving the board unchanged. */
+export function cancelAutorouting(): Promise<void> {
+  return invoke<void>("cancel_autorouting");
 }
 
 /** Runs the design rules check and reports what a board house might reject. */
